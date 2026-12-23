@@ -1834,6 +1834,12 @@ p {
   place-items: center;
   padding: 0;
   overflow: clip;
+  /* iOS Safari: disable double-tap zoom while viewing photos (pinch zoom still allowed) */
+  touch-action: manipulation;
+}
+
+.lightbox button {
+  touch-action: manipulation;
 }
 
 .lightbox[hidden] {
@@ -1862,6 +1868,7 @@ p {
     calc(env(safe-area-inset-top, 0px) + 56px)
     22px
     calc(env(safe-area-inset-bottom, 0px) + 72px);
+  touch-action: manipulation;
 }
 
 .lightbox__figure {

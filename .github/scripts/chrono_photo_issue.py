@@ -92,6 +92,16 @@ def collapse(value: str) -> str:
     return " ".join((value or "").split())
 
 
+def strip_markdown_wrappers(value: str) -> str:
+    """Remove a surrounding code fence and inline backticks people paste in."""
+    text = (value or "").strip()
+    match = re.match(r"^`{3,}[A-Za-z0-9_+-]*[ \t]*\n?(.*?)\n?`{3,}$", text, re.S)
+    if match:
+        text = match.group(1)
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    return text.strip()
+
+
 def extract_sections(body: str):
     sections = []
     title = None
@@ -183,13 +193,13 @@ def parse_issue_body(body: str) -> dict:
 
     date_display, date_key, folder_date = normalize_date(fields["date"])
 
-    text = collapse(fields["text"])
+    text = collapse(strip_markdown_wrappers(fields["text"]))
     if not text:
         raise ValidationError("문구가 비어 있습니다. 타임라인에 표시할 한 줄 설명을 적어주세요.")
     if len(text) > 300:
         raise ValidationError("문구가 너무 깁니다 (300자 이하).")
 
-    caption = collapse(fields["caption"])
+    caption = collapse(strip_markdown_wrappers(fields["caption"]))
     if not caption:
         caption = re.sub(r"[.!?。…\s]+$", "", text).strip()
     if not caption:
@@ -342,6 +352,53 @@ def build_item_block(spec: dict, folder_rel: str, bases: list, is_alt: bool, num
     return "\n".join(lines)
 
 
+def normalize_items(markup: str, from_index: int = 0) -> str:
+    """Restore left/right alternation and <!-- N --> numbering from from_index on.
+
+    Items before from_index are never touched, so an insertion only shifts the
+    entries that come after it.
+    """
+    items = parse_chrono_items(markup)
+    if not items or from_index >= len(items):
+        return markup
+
+    desired = [None] * len(items)
+    for index in range(from_index):
+        desired[index] = items[index]["is_alt"]
+    prev_alt = items[from_index - 1]["is_alt"] if from_index > 0 else None
+    for index in range(from_index, len(items)):
+        alt = items[index]["is_alt"] if prev_alt is None else not prev_alt
+        desired[index] = alt
+        prev_alt = alt
+
+    out = markup
+    for index in range(len(items) - 1, from_index - 1, -1):
+        item = items[index]
+        start, end = item["start"], item["end"]
+        block = out[start:end]
+        class_match = re.match(r'<li class="([^"]*)"', block)
+        if class_match:
+            classes = class_match.group(1).split()
+            has_alt = "is-alt" in classes
+            if has_alt != desired[index]:
+                if desired[index]:
+                    classes.append("is-alt")
+                else:
+                    classes = [name for name in classes if name != "is-alt"]
+                block = '<li class="' + " ".join(classes) + '"' + block[class_match.end():]
+                out = out[:start] + block + out[end:]
+
+        prefix = out[:start]
+        comment_match = re.search(r"<!--\s*\d+\s*-->\s*$", prefix)
+        if comment_match:
+            out = (
+                prefix[: comment_match.start()]
+                + re.sub(r"\d+", str(index + 1), comment_match.group(0), count=1)
+                + out[start:]
+            )
+    return out
+
+
 def insert_entry(markup: str, spec: dict, folder_rel: str, bases: list):
     items = parse_chrono_items(markup)
     if not items:
@@ -373,7 +430,7 @@ def insert_entry(markup: str, spec: dict, folder_rel: str, bases: list):
     else:
         insert_at = items[position - 1]["end"]
         new_markup = markup[:insert_at] + "\n\n" + block + markup[insert_at:]
-    return new_markup
+    return normalize_items(new_markup, position)
 
 
 def apply_entry(repo_root: Path, spec: dict, issue_number: int, download_fn) -> dict:

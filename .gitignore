@@ -9,3 +9,7 @@ videos/hls/
 
 # stage: 가공 전 원본 임시 보관 (커밋 제외)
 images/stage/
+
+# Python caches (GitHub Actions 스크립트 등)
+__pycache__/
+*.pyc

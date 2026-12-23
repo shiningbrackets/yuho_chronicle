@@ -51,7 +51,7 @@ THUMB_SIZE = 400
 
 SITE_URL = "https://shiningbrackets.github.io/yuho_chronicle/"
 
-URL_IN_MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+)\)")
+URL_IN_MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+|inbox/[^)\s]+)\)")
 URL_IN_TAG = re.compile(
     r"<(?:img|video|source)[^>]*\ssrc=[\"'](https?://[^\"']+)[\"']", re.IGNORECASE
 )
@@ -196,7 +196,7 @@ def plain_text(fragment: str) -> str:
     return collapse(html.unescape(re.sub(r"<[^>]+>", "", fragment or "")))
 
 
-def parse_issue_body(body: str) -> dict:
+def parse_issue_body(body: str, allow_local_inbox: bool = False) -> dict:
     fields = {"date": "", "badge": "", "caption": "", "text": "", "mode": ""}
 
     for title, value in extract_sections(body):
@@ -258,6 +258,8 @@ def parse_issue_body(body: str) -> dict:
             "사진/영상이 없습니다. '사진' 칸에 업로드하거나, 이 이슈에 사진 댓글을 달아주세요."
         )
     for url in media_urls:
+        if allow_local_inbox and url.startswith("inbox/"):
+            continue
         if not is_allowed_attachment_url(url):
             raise ValidationError(
                 "허용되지 않는 파일 주소가 있습니다. 외부 링크 대신 사진/영상을 직접 업로드해주세요."

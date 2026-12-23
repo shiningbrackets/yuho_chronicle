@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ko" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>유호 · 사진 보내기</title>
+    <meta name="description" content="유호의 연대기에 사진과 이야기를 보내는 페이지." />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#FAFAF8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121110" media="(prefers-color-scheme: dark)" />
+
+    <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="./fonts/CormorantGaramond-Latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./fonts/Pretendard-Regular.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./css/style.css" />
+    <link rel="stylesheet" href="./css/master.css" />
+    <link rel="stylesheet" href="./css/submit.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">본문으로 건너뛰기</a>
+
+    <main id="main" class="master submit-page">
+      <header class="master-top">
+        <p class="master-top__wordmark">유호 <span>· Chronicle</span></p>
+        <button class="theme-toggle" type="button" data-theme-toggle aria-label="다크 모드 전환">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.2" />
+            <path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7" />
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+            <path d="M20.2 14.1A8.2 8.2 0 0 1 9.9 3.8a8.2 8.2 0 1 0 10.3 10.3Z" />
+          </svg>
+        </button>
+      </header>
+
+      <section class="master-head" aria-labelledby="submit-title">
+        <p class="section-label master-head__label">Yuho · Chronicle</p>
+        <h1 id="submit-title" class="master-head__title">사진 보내기</h1>
+        <p class="master-head__sub">
+          날짜와 이야기, 사진을 적어서 보내주세요.<br />
+          잠시 후 유호의 연대기에 자동으로 올라갑니다.
+        </p>
+      </section>
+
+      <section class="submit" aria-labelledby="form-heading">
+        <h2 id="form-heading" class="visually-hidden">사진 보내기 양식</h2>
+
+        <form class="submit__form" id="submitForm" novalidate>
+          <div class="field">
+            <label for="f-date">날짜</label>
+            <input id="f-date" name="date" type="text" inputmode="numeric" autocomplete="off" placeholder="26.12.25" required />
+            <p class="field__hint">기간이면 <code>26.12.06 - 07</code> 처럼 적어주세요.</p>
+          </div>
+
+          <div class="field">
+            <label for="f-text">문구</label>
+            <textarea id="f-text" name="text" rows="2" placeholder="예: 문화센터에서 판다유호." required></textarea>
+          </div>
+
+          <div class="field">
+            <label for="f-badge">배지 <span class="field__optional">(선택)</span></label>
+            <input id="f-badge" name="badge" type="text" autocomplete="off" placeholder="예: Travel" />
+          </div>
+
+          <div class="field">
+            <label for="f-caption">캡션 <span class="field__optional">(선택)</span></label>
+            <input id="f-caption" name="caption" type="text" autocomplete="off" placeholder="사진 설명 (비우면 문구 사용)" />
+          </div>
+
+          <div class="field">
+            <label for="f-mode">추가 방식</label>
+            <select id="f-mode" name="mode">
+              <option value="new">새 항목으로 추가</option>
+              <option value="attach">기존 항목에 추가 (날짜·문구가 같아야 함)</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="f-files">사진 / 짧은 영상</label>
+            <input id="f-files" name="files" type="file" accept="image/*,video/*" multiple />
+            <p class="field__hint">여러 개 한 번에 선택할 수 있어요. 파일당 25MB, 최대 20개.</p>
+          </div>
+
+          <div class="field">
+            <label for="f-token">비밀번호</label>
+            <input id="f-token" name="token" type="password" autocomplete="off" placeholder="처음 한 번만 입력하면 이 기기에 저장됩니다" />
+            <p class="field__hint">이 브라우저에만 저장되고 다른 곳으로 전송되지 않습니다.</p>
+          </div>
+
+          <button class="submit__button" type="submit" id="submitButton">연대기에 보내기</button>
+          <p class="submit__status" id="submitStatus" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <footer class="master-footer">
+        <p>유호 · Chronicle — 기록은 계속됩니다</p>
+      </footer>
+    </main>
+
+    <script src="./js/submit.js"></script>
+  </body>
+</html>

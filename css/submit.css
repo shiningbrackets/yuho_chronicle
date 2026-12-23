@@ -1,0 +1,135 @@
+.submit-page {
+  padding-bottom: 96px;
+}
+
+.submit {
+  width: min(100% - 2 * var(--gutter, 22px), 560px);
+  margin: 40px auto 0;
+}
+
+.submit__form {
+  display: grid;
+  gap: 22px;
+}
+
+.field {
+  display: grid;
+  gap: 8px;
+}
+
+.field label {
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-soft, var(--text));
+}
+
+.field__optional {
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 0.6;
+}
+
+.field input[type="text"],
+.field input[type="password"],
+.field textarea,
+.field select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  transition: border-color 0.25s var(--ease), box-shadow 0.25s var(--ease);
+}
+
+.field textarea {
+  resize: vertical;
+  min-height: 64px;
+}
+
+.field input:focus,
+.field textarea:focus,
+.field select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.field input[type="file"] {
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.field input[type="file"]::file-selector-button {
+  margin-right: 12px;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.field__hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0.65;
+}
+
+.field__hint code {
+  font-size: 12px;
+}
+
+.submit__button {
+  justify-self: start;
+  padding: 13px 30px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--bg);
+  font: inherit;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: transform 0.25s var(--ease), opacity 0.25s var(--ease);
+}
+
+.submit__button:hover {
+  transform: translateY(-1px);
+}
+
+.submit__button:disabled {
+  opacity: 0.55;
+  cursor: progress;
+  transform: none;
+}
+
+.submit__status {
+  min-height: 1.5em;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.submit__status.is-error {
+  color: #b3261e;
+}
+
+.submit__status.is-success {
+  color: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .submit__status.is-error {
+    color: #f2b8b5;
+  }
+}

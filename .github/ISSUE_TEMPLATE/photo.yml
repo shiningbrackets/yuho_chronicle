@@ -48,8 +48,8 @@ body:
   - type: textarea
     id: photos
     attributes:
-      label: 사진 (선택)
-      description: "사진을 이 칸에 붙여넣기(Ctrl/Cmd+V) 하거나 드래그해서 업로드하세요. 여러 장 가능, 최대 20장. 비워두고 제출한 뒤 이슈 댓글로 사진을 올려도 됩니다."
+      label: 사진 / 짧은 영상 (선택)
+      description: "사진을 이 칸에 붙여넣기(Ctrl/Cmd+V) 하거나 드래그해서 업로드하세요. 여러 장 가능, 최대 20개. 짧은 영상(mp4/mov/webm)도 가능하지만 GitHub 무료 플랜 첨부 한도는 10MB라 대부분의 영상은 올릴 수 없습니다 (긴 영상은 Releases/YouTube 사용). 비워두고 제출한 뒤 이슈 댓글로 올려도 됩니다."
       placeholder: "여기에 사진을 붙여넣거나 드래그하세요 (또는 제출 후 댓글로 업로드)"
     validations:
       required: false

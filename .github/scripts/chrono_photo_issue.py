@@ -44,18 +44,23 @@ except Exception:  # pragma: no cover - HEIC support is best effort
     pass
 
 
-MAX_PHOTOS = 20
+MAX_MEDIA = 20
 MAX_DOWNLOAD_BYTES = 30 * 1024 * 1024  # 30 MB per image
 LONG_SIDE = 1600
 THUMB_SIZE = 400
 
 SITE_URL = "https://shiningbrackets.github.io/yuho_chronicle/"
 
-IMAGE_RE = re.compile(
-    r'!\[[^\]]*\]\((https?://[^)\s]+)\)'
-    r'|<img[^>]*\ssrc=["\'](https?://[^"\']+)["\']',
-    re.IGNORECASE,
+URL_IN_MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+)\)")
+URL_IN_TAG = re.compile(
+    r"<(?:img|video|source)[^>]*\ssrc=[\"'](https?://[^\"']+)[\"']", re.IGNORECASE
 )
+URL_BARE_ASSET = re.compile(r"(https?://github\.com/user-attachments/assets/[^\s<>\"')]+)")
+URL_BARE_LINE = re.compile(r"(?m)^\s*(https?://\S+)\s*$")
+
+VIDEO_MAGIC_SIDES = (b"ftyp", b"moov", b"mdat")
+VIDEO_MAX_WIDTH = 1280
+VIDEO_CRF = 26
 
 DATE_INPUT_RE = re.compile(
     r"^(\d{2,4})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})"
@@ -140,6 +145,27 @@ def is_allowed_attachment_url(url: str) -> bool:
     return bool(re.fullmatch(r"github-production-user-asset-[a-z0-9]+\.s3\.amazonaws\.com", host))
 
 
+def extract_attachment_urls(body: str):
+    """Attachment URLs in the order they appear: images, videos, bare asset links."""
+    matches = []
+    for pattern in (URL_IN_MARKDOWN_IMAGE, URL_IN_TAG):
+        for match in pattern.finditer(body):
+            matches.append((match.start(1), match.group(1)))
+    for match in URL_BARE_ASSET.finditer(body):
+        matches.append((match.start(1), match.group(1)))
+    for match in URL_BARE_LINE.finditer(body):
+        url = match.group(1)
+        if "user-attachments" in url or re.search(r"\.(mp4|mov|webm)\b", url, re.IGNORECASE):
+            matches.append((match.start(1), url))
+    matches.sort()
+
+    urls = []
+    for _, url in matches:
+        if url not in urls:
+            urls.append(url)
+    return urls
+
+
 def normalize_date(raw: str):
     text = clean_field(raw)
     if not text:
@@ -213,24 +239,18 @@ def parse_issue_body(body: str) -> dict:
     if len(badge) > 40:
         raise ValidationError("배지가 너무 깁니다 (40자 이하).")
 
-    image_urls = []
-    raw_urls = []
-    for match in IMAGE_RE.finditer(body or ""):
-        url = match.group(1) or match.group(2)
-        raw_urls.append(url)
-    if not raw_urls:
+    media_urls = extract_attachment_urls(body or "")
+    if not media_urls:
         raise ValidationError(
-            "사진이 없습니다. '사진' 칸에 업로드하거나, 이 이슈에 사진 댓글을 달아주세요."
+            "사진/영상이 없습니다. '사진' 칸에 업로드하거나, 이 이슈에 사진 댓글을 달아주세요."
         )
-    for url in raw_urls:
+    for url in media_urls:
         if not is_allowed_attachment_url(url):
             raise ValidationError(
-                "허용되지 않는 이미지 주소가 있습니다. 외부 링크 대신 사진을 직접 업로드해주세요."
+                "허용되지 않는 파일 주소가 있습니다. 외부 링크 대신 사진/영상을 직접 업로드해주세요."
             )
-        if url not in image_urls:
-            image_urls.append(url)
-    if len(image_urls) > MAX_PHOTOS:
-        raise ValidationError(f"사진이 너무 많습니다 (최대 {MAX_PHOTOS}장).")
+    if len(media_urls) > MAX_MEDIA:
+        raise ValidationError(f"사진/영상이 너무 많습니다 (최대 {MAX_MEDIA}개).")
 
     return {
         "date_display": date_display,
@@ -239,7 +259,7 @@ def parse_issue_body(body: str) -> dict:
         "text": text,
         "caption": caption,
         "badge": badge,
-        "image_urls": image_urls,
+        "media_urls": media_urls,
     }
 
 
@@ -286,6 +306,58 @@ def process_photo(raw: bytes, dest_stem: Path):
     return image.size
 
 
+def sniff_media(raw: bytes) -> str:
+    if len(raw) >= 12 and raw[4:8] == b"ftyp":
+        return "video"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBM":
+        return "video"
+    try:
+        with Image.open(io.BytesIO(raw)) as image:
+            image.verify()
+        return "image"
+    except Exception:
+        return "unknown"
+
+
+def process_video(raw: bytes, dest_stem: Path) -> dict:
+    """Transcode a short clip to web-friendly H.264 mp4 and grab a poster frame."""
+    is_webm = raw[:4] == b"RIFF"
+    is_quicktime = len(raw) >= 12 and raw[8:12] == b"qt  "
+    src_path = dest_stem.parent / (dest_stem.name + "_src" + (".webm" if is_webm else ".mov" if is_quicktime else ".mp4"))
+    src_path.write_bytes(raw)
+
+    out_path = Path(str(dest_stem) + ".mp4")
+    poster_path = Path(str(dest_stem) + "_poster.jpg")
+    ffmpeg = shutil.which("ffmpeg")
+
+    if not ffmpeg:
+        if is_webm or is_quicktime:
+            src_path.unlink(missing_ok=True)
+            raise ValidationError("이 영상은 변환이 필요합니다. 서버에 ffmpeg가 없어 처리하지 못했습니다.")
+        src_path.rename(out_path)
+        return {"src": out_path.name, "poster": ""}
+
+    subprocess.run(
+        [
+            ffmpeg, "-y", "-loglevel", "error", "-i", str(src_path),
+            "-vf", f"scale='min({VIDEO_MAX_WIDTH},iw)':-2",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", str(VIDEO_CRF),
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
+            "-movflags", "+faststart", str(out_path),
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [
+            ffmpeg, "-y", "-loglevel", "error", "-ss", "0.5", "-i", str(out_path),
+            "-frames:v", "1", "-vf", "scale=800:-2", str(poster_path),
+        ],
+        check=True,
+    )
+    src_path.unlink(missing_ok=True)
+    return {"src": out_path.name, "poster": poster_path.name if poster_path.exists() else ""}
+
+
 # --------------------------------------------------------------------------
 # index.html insertion
 # --------------------------------------------------------------------------
@@ -313,7 +385,9 @@ def parse_chrono_items(markup: str):
     return items
 
 
-def build_item_block(spec: dict, folder_rel: str, bases: list, is_alt: bool, number: int) -> str:
+def build_item_block(
+    spec: dict, folder_rel: str, bases: list, videos: list, is_alt: bool, number: int
+) -> str:
     caption = spec["caption"]
     lines = []
     lines.append(f"          <!-- {number} -->")
@@ -328,25 +402,35 @@ def build_item_block(spec: dict, folder_rel: str, bases: list, is_alt: bool, num
     if spec.get("badge"):
         lines.append(f'              <span class="chrono__badge">{esc(spec["badge"])}</span>')
     lines.append(f'              <p class="chrono__text">{esc(spec["text"])}</p>')
-    lines.append(
-        f'              <div class="chrono__gallery" role="group" aria-label="{esc(caption)} 사진 {len(bases)}장">'
-    )
-    for index, base in enumerate(bases, 1):
-        rel = f"./{folder_rel}/{base}"
+    if bases:
         lines.append(
-            f'                <a class="chrono__photo" href="{rel}.jpg" data-src="{rel}.jpg" '
-            f'data-webp="{rel}.webp" data-caption="{esc(caption)}" '
-            f'aria-label="{esc(caption)} 사진 {index} 원본 보기">'
+            f'              <div class="chrono__gallery" role="group" aria-label="{esc(caption)} 사진 {len(bases)}장">'
         )
-        lines.append("                  <picture>")
-        lines.append(f'                    <source srcset="{rel}_thumb.webp" type="image/webp" />')
+        for index, base in enumerate(bases, 1):
+            rel = f"./{folder_rel}/{base}"
+            lines.append(
+                f'                <a class="chrono__photo" href="{rel}.jpg" data-src="{rel}.jpg" '
+                f'data-webp="{rel}.webp" data-caption="{esc(caption)}" '
+                f'aria-label="{esc(caption)} 사진 {index} 원본 보기">'
+            )
+            lines.append("                  <picture>")
+            lines.append(f'                    <source srcset="{rel}_thumb.webp" type="image/webp" />')
+            lines.append(
+                f'                    <img src="{rel}_thumb.jpg" alt="{esc(caption)} 사진 {index}" '
+                f'width="400" height="400" loading="lazy" decoding="async" />'
+            )
+            lines.append("                  </picture>")
+            lines.append("                </a>")
+        lines.append("              </div>")
+    for index, video in enumerate(videos, 1):
+        rel = f"./{folder_rel}/{video['src']}"
+        poster = f' poster="./{folder_rel}/{video["poster"]}"' if video.get("poster") else ""
         lines.append(
-            f'                    <img src="{rel}_thumb.jpg" alt="{esc(caption)} 사진 {index}" '
-            f'width="400" height="400" loading="lazy" decoding="async" />'
+            f'              <video class="chrono__video" controls playsinline preload="metadata"{poster} '
+            f'aria-label="{esc(caption)} 영상 {index}">'
         )
-        lines.append("                  </picture>")
-        lines.append("                </a>")
-    lines.append("              </div>")
+        lines.append(f'                <source src="{rel}" type="video/mp4" />')
+        lines.append("              </video>")
     lines.append("            </div>")
     lines.append("          </li>")
     return "\n".join(lines)
@@ -404,7 +488,7 @@ def normalize_items(markup: str, from_index: int = 0) -> str:
     return out
 
 
-def insert_entry(markup: str, spec: dict, folder_rel: str, bases: list):
+def insert_entry(markup: str, spec: dict, folder_rel: str, bases: list, videos: list):
     items = parse_chrono_items(markup)
     if not items:
         raise ValidationError("index.html에서 타임라인 항목을 찾지 못했습니다.")
@@ -421,7 +505,7 @@ def insert_entry(markup: str, spec: dict, folder_rel: str, bases: list):
         new_is_alt = not previous["is_alt"]
 
     number = position + 1
-    block = build_item_block(spec, folder_rel, bases, new_is_alt, number)
+    block = build_item_block(spec, folder_rel, bases, videos, new_is_alt, number)
 
     if position == 0:
         insert_at = items[0]["start"]
@@ -457,21 +541,36 @@ def apply_entry(repo_root: Path, spec: dict, issue_number: int, download_fn) -> 
 
     bases = []
     sizes = []
+    videos = []
     try:
-        for index, url in enumerate(spec["image_urls"], 1):
+        for index, url in enumerate(spec["media_urls"], 1):
             try:
                 raw = download_fn(url)
             except Exception as exc:
-                raise ValidationError(f"{index}번째 사진을 내려받지 못했습니다: {exc}")
-            base = f"photo_{index:02d}"
-            try:
-                size = process_photo(raw, folder_path / base)
-            except Exception as exc:
-                raise ValidationError(f"{index}번째 사진을 이미지로 읽지 못했습니다: {exc}")
-            bases.append(base)
-            sizes.append(size)
+                raise ValidationError(f"{index}번째 파일을 내려받지 못했습니다: {exc}")
+            kind = sniff_media(raw)
+            if kind == "image":
+                base = f"photo_{len(bases) + 1:02d}"
+                try:
+                    size = process_photo(raw, folder_path / base)
+                except Exception as exc:
+                    raise ValidationError(f"{index}번째 사진을 이미지로 읽지 못했습니다: {exc}")
+                bases.append(base)
+                sizes.append(size)
+            elif kind == "video":
+                stem = folder_path / f"video_{len(videos) + 1:02d}"
+                try:
+                    videos.append(process_video(raw, stem))
+                except ValidationError:
+                    raise
+                except Exception as exc:
+                    raise ValidationError(f"{index}번째 영상을 처리하지 못했습니다: {exc}")
+            else:
+                raise ValidationError(
+                    f"{index}번째 파일이 사진/영상이 아닙니다. 사진 또는 짧은 mp4 영상을 올려주세요."
+                )
 
-        new_markup = insert_entry(markup, spec, folder_rel, bases)
+        new_markup = insert_entry(markup, spec, folder_rel, bases, videos)
         index_path.write_text(new_markup, encoding="utf-8", newline="\n")
     except Exception:
         shutil.rmtree(folder_path, ignore_errors=True)
@@ -480,6 +579,7 @@ def apply_entry(repo_root: Path, spec: dict, issue_number: int, download_fn) -> 
     return {
         "folder": folder_rel,
         "photos": len(bases),
+        "videos": len(videos),
         "sizes": sizes,
         "issue": issue_number,
     }
@@ -680,7 +780,16 @@ def main() -> int:
                     "",
                     f"- 날짜: `{spec['date_display']}`",
                     f"- 문구: {spec['text']}",
-                    f"- 사진: {result['photos']}장 → `{result['folder']}/`",
+                    "- 사진/영상: "
+                    + ", ".join(
+                        part
+                        for part in (
+                            f"사진 {result['photos']}장" if result["photos"] else "",
+                            f"영상 {result['videos']}개" if result.get("videos") else "",
+                        )
+                        if part
+                    )
+                    + f" → `{result['folder']}/`",
                     f"- 커밋: `{sha}` (main)",
                     f"- 사이트: {SITE_URL} (GitHub Pages 반영까지 보통 1~2분)",
                 ]

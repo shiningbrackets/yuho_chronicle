@@ -210,12 +210,26 @@
   pointer-events: none;
 }
 
+.chrono__video {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  margin-top: 18px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #000;
+  box-shadow: var(--shadow-soft);
+}
+
 @media (max-width: 480px) {
   .chrono__gallery {
     gap: 6px;
     border-radius: 8px;
   }
   .chrono__gallery .chrono__photo {
+    border-radius: 8px;
+  }
+  .chrono__video {
     border-radius: 8px;
   }
 }

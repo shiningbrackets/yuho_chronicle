@@ -1866,25 +1866,45 @@ p {
 
 .lightbox__figure {
   margin: 0;
+  width: 100%;
   max-width: 520px;
   max-height: 100%;
   text-align: center;
 }
 
 .lightbox__image {
+  position: relative;
+  width: 100%;
   max-height: 78dvh;
   display: grid;
   place-items: center;
   touch-action: none;
+  animation: lightbox-in 0.5s var(--ease) both;
 }
 
 .lightbox__image picture {
+  grid-area: 1 / 1;
   display: block;
   max-height: 78dvh;
   overflow: hidden;
   border-radius: 16px;
   box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.7);
-  animation: lightbox-in 0.5s var(--ease) both;
+  transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
+}
+
+/* Incoming slide sits on top of the active picture without affecting layout */
+.lightbox__layer {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.lightbox__layer.is-visible {
+  visibility: visible;
 }
 
 .lightbox__image img {
@@ -1897,8 +1917,7 @@ p {
 }
 
 .lightbox__image.is-dragging picture {
-  animation: none;
-  transition: transform 0.1s linear;
+  transition: none;
 }
 
 .lightbox__caption {

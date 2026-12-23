@@ -31,8 +31,16 @@ jobs:
           python -m pip install --quiet --disable-pip-version-check pillow
           python -m pip install --quiet --disable-pip-version-check pillow-heif || echo "pillow-heif unavailable; HEIC uploads will be skipped"
 
-      - name: Install ffmpeg (video transcoding)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Install ffmpeg (only when a video is waiting)
+        run: |
+          shopt -s nullglob nocaseglob
+          videos=(inbox/*/*.mp4 inbox/*/*.mov inbox/*/*.webm)
+          if [ ${#videos[@]} -eq 0 ]; then
+            echo "no video in inbox; skipping ffmpeg install"
+            exit 0
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
 
       - name: Process inbox
         run: python .github/scripts/chrono_inbox.py

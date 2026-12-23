@@ -385,23 +385,9 @@ def parse_chrono_items(markup: str):
     return items
 
 
-def build_item_block(
-    spec: dict, folder_rel: str, bases: list, videos: list, is_alt: bool, number: int
-) -> str:
+def build_media_lines(spec: dict, folder_rel: str, bases: list, videos: list) -> list:
     caption = spec["caption"]
     lines = []
-    lines.append(f"          <!-- {number} -->")
-    if is_alt:
-        lines.append('          <li class="chrono__item is-alt reveal" data-reveal="right">')
-    else:
-        lines.append('          <li class="chrono__item reveal" data-reveal="left">')
-    lines.append('            <div class="chrono__meta">')
-    lines.append(f'              <p class="chrono__date">{esc(spec["date_display"])}</p>')
-    lines.append("            </div>")
-    lines.append('            <div class="chrono__body">')
-    if spec.get("badge"):
-        lines.append(f'              <span class="chrono__badge">{esc(spec["badge"])}</span>')
-    lines.append(f'              <p class="chrono__text">{esc(spec["text"])}</p>')
     if bases:
         lines.append(
             f'              <div class="chrono__gallery" role="group" aria-label="{esc(caption)} 사진 {len(bases)}장">'
@@ -431,9 +417,43 @@ def build_item_block(
         )
         lines.append(f'                <source src="{rel}" type="video/mp4" />')
         lines.append("              </video>")
+    return lines
+
+
+def build_item_block(
+    spec: dict, folder_rel: str, bases: list, videos: list, is_alt: bool, number: int
+) -> str:
+    lines = []
+    lines.append(f"          <!-- {number} -->")
+    if is_alt:
+        lines.append('          <li class="chrono__item is-alt reveal" data-reveal="right">')
+    else:
+        lines.append('          <li class="chrono__item reveal" data-reveal="left">')
+    lines.append('            <div class="chrono__meta">')
+    lines.append(f'              <p class="chrono__date">{esc(spec["date_display"])}</p>')
+    lines.append("            </div>")
+    lines.append('            <div class="chrono__body">')
+    if spec.get("badge"):
+        lines.append(f'              <span class="chrono__badge">{esc(spec["badge"])}</span>')
+    lines.append(f'              <p class="chrono__text">{esc(spec["text"])}</p>')
+    lines.extend(build_media_lines(spec, folder_rel, bases, videos))
     lines.append("            </div>")
     lines.append("          </li>")
     return "\n".join(lines)
+
+
+def find_matching_item(markup: str, spec: dict):
+    """An existing entry with the same date and text, so retries append instead of duplicating."""
+    for item in parse_chrono_items(markup):
+        if item["key"] != spec["date_key"]:
+            continue
+        block = markup[item["start"]:item["end"]]
+        text_match = re.search(r'<p class="chrono__text">(.*?)</p>', block, re.S)
+        if not text_match:
+            continue
+        if html.unescape(text_match.group(1)).strip() == spec["text"]:
+            return item, block
+    return None, None
 
 
 def normalize_items(markup: str, from_index: int = 0) -> str:
@@ -492,6 +512,15 @@ def insert_entry(markup: str, spec: dict, folder_rel: str, bases: list, videos: 
     items = parse_chrono_items(markup)
     if not items:
         raise ValidationError("index.html에서 타임라인 항목을 찾지 못했습니다.")
+
+    # Same date + same text already on the page: add the new media to it.
+    existing, existing_block = find_matching_item(markup, spec)
+    if existing is not None:
+        body_close = existing_block.rindex("</div>")
+        line_start = existing_block.rfind("\n", 0, body_close) + 1
+        insert_at = existing["start"] + line_start
+        media_lines = "\n".join(build_media_lines(spec, folder_rel, bases, videos)) + "\n"
+        return markup[:insert_at] + media_lines + markup[insert_at:]
 
     position = 0
     for index, item in enumerate(items):

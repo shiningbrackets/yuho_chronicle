@@ -75,6 +75,35 @@
   padding: clamp(30px, 6vh, 60px) 22px clamp(100px, 12vh, 160px);
 }
 
+.chrono__sortbar {
+  display: flex;
+  justify-content: flex-end;
+  max-width: 1080px;
+  margin: 0 auto 6px;
+}
+
+.chrono__sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: border-color 0.25s var(--ease), color 0.25s var(--ease);
+}
+
+.chrono__sort:hover,
+.chrono__sort:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .chrono__list {
   position: relative;
   max-width: 1080px;

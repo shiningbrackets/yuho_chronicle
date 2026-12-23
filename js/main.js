@@ -1089,6 +1089,54 @@
     bindLightboxSwipe();
   }
 
+  /* ---------- Chrono sort (oldest/newest, remembered per device) ---------- */
+
+  var chronoSortButton = document.querySelector("[data-chrono-sort]");
+  var chronoList = document.querySelector(".chrono__list");
+
+  if (chronoSortButton && chronoList) {
+    var chronoSortLabel = chronoSortButton.querySelector("[data-chrono-sort-label]");
+    var chronoEntries = Array.prototype.filter.call(chronoList.children, function (child) {
+      return child.tagName === "LI";
+    });
+    var chronoDescending = false;
+
+    try {
+      chronoDescending = localStorage.getItem("chrono-sort") === "desc";
+    } catch (error) {}
+
+    function applyChronoSort(descending, persist) {
+      chronoDescending = descending;
+      if (descending) {
+        chronoEntries
+          .slice()
+          .reverse()
+          .forEach(function (entry) {
+            chronoList.appendChild(entry);
+          });
+      } else {
+        chronoEntries.forEach(function (entry) {
+          chronoList.appendChild(entry);
+        });
+      }
+      chronoSortButton.setAttribute("aria-pressed", descending ? "true" : "false");
+      if (chronoSortLabel) {
+        chronoSortLabel.textContent = descending ? "최신 → 과거" : "과거 → 최신";
+      }
+      if (persist) {
+        try {
+          localStorage.setItem("chrono-sort", descending ? "desc" : "asc");
+        } catch (error) {}
+      }
+    }
+
+    applyChronoSort(chronoDescending, false);
+
+    chronoSortButton.addEventListener("click", function () {
+      applyChronoSort(!chronoDescending, true);
+    });
+  }
+
   /* ---------- Calendar ---------- */
 
   var calendarButton = document.querySelector("[data-calendar]");

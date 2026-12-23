@@ -46,15 +46,30 @@
       <section class="submit" aria-labelledby="form-heading">
         <h2 id="form-heading" class="visually-hidden">사진 보내기 양식</h2>
 
+        <p class="submit__gate" id="desktopGate" hidden>
+          이 페이지는 휴대폰에서만 사용할 수 있어요. 폰으로 열어주세요.
+        </p>
+
         <form class="submit__form" id="submitForm" novalidate>
           <div class="field">
             <label for="f-date">날짜</label>
-            <input id="f-date" name="date" type="text" inputmode="numeric" autocomplete="off" placeholder="26.12.25" required />
-            <p class="field__hint">기간이면 <code>26.12.06 - 07</code> 처럼 적어주세요.</p>
+            <div class="field__dates">
+              <input id="f-date" name="date" type="date" required />
+              <span class="field__dates-sep" aria-hidden="true">–</span>
+              <input id="f-date-end" name="dateEnd" type="date" aria-label="끝 날짜 (기간일 때만)" />
+            </div>
+            <p class="field__hint">기간이면 끝 날짜도 선택하세요 (비우면 하루).</p>
+          </div>
+
+          <div class="field" id="existingField" hidden>
+            <label for="f-existing">이 날짜에 이미 있는 기록</label>
+            <select id="f-existing">
+              <option value="">새 항목으로 추가</option>
+            </select>
           </div>
 
           <div class="field">
-            <label for="f-text">문구</label>
+            <label for="f-text">문구 (desc)</label>
             <textarea id="f-text" name="text" rows="2" placeholder="예: 문화센터에서 판다유호." required></textarea>
           </div>
 

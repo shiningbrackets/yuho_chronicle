@@ -3,18 +3,31 @@
 }
 
 .submit {
-  width: min(100% - 2 * var(--gutter, 22px), 560px);
+  width: calc(100% - 44px);
+  max-width: 560px;
   margin: 40px auto 0;
 }
 
 .submit__form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 22px;
+}
+
+.submit__gate {
+  margin: 0 0 24px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  font-size: 15px;
+  line-height: 1.6;
 }
 
 .field {
   display: grid;
   gap: 8px;
+  min-width: 0;
 }
 
 .field label {
@@ -32,6 +45,7 @@
 
 .field input[type="text"],
 .field input[type="password"],
+.field input[type="date"],
 .field textarea,
 .field select {
   width: 100%;
@@ -76,6 +90,23 @@
   font: inherit;
   font-size: 14px;
   cursor: pointer;
+}
+
+.field__dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.field__dates input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.field__dates-sep {
+  flex: 0 0 auto;
+  opacity: 0.5;
 }
 
 .field__hint {

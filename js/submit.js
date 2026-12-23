@@ -58,9 +58,11 @@
   var TOKEN_KEY = "chrono-submit-token";
   var MAX_FILES = 20;
   var MAX_FILE_BYTES = 25 * 1024 * 1024;
-  var DATE_RE = /^\d{2,4}\s*[.\/-]\s*\d{1,2}\s*[.\/-]\s*\d{1,2}(\s*(?:—|–|-|~)\s*\d{1,2})?$/;
 
   var dateInput = document.getElementById("f-date");
+  var dateEndInput = document.getElementById("f-date-end");
+  var existingField = document.getElementById("existingField");
+  var existingSelect = document.getElementById("f-existing");
   var textInput = document.getElementById("f-text");
   var badgeInput = document.getElementById("f-badge");
   var modeSelect = document.getElementById("f-mode");
@@ -68,6 +70,19 @@
   var tokenInput = document.getElementById("f-token");
   var submitButton = document.getElementById("submitButton");
   var statusEl = document.getElementById("submitStatus");
+  var chronicleEntries = [];
+
+  // Mobile only (cosmetic gate: the page is static, so this is not security).
+  var isMobile =
+    /Android|iPhone|iPad|iPod|Windows Phone|Mobile/i.test(navigator.userAgent) ||
+    (navigator.maxTouchPoints > 1 && window.matchMedia("(pointer: coarse)").matches);
+  if (!isMobile) {
+    form.hidden = true;
+    var desktopGate = document.getElementById("desktopGate");
+    if (desktopGate) {
+      desktopGate.hidden = false;
+    }
+  }
 
   var token = "";
 
@@ -190,6 +205,109 @@
     }
   }
 
+  function twoDigits(value) {
+    return String(value).padStart(2, "0");
+  }
+
+  function dateParts(value) {
+    var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || "");
+    if (!match) {
+      return null;
+    }
+    return { year: parseInt(match[1], 10), month: parseInt(match[2], 10), day: parseInt(match[3], 10) };
+  }
+
+  function buildDateString() {
+    var start = dateParts(dateInput.value);
+    if (!start) {
+      return "";
+    }
+    var display =
+      twoDigits(start.year % 100) + "." + twoDigits(start.month) + "." + twoDigits(start.day);
+    var end = dateParts(dateEndInput ? dateEndInput.value : "");
+    if (end) {
+      if (end.year === start.year && end.month === start.month) {
+        display += " — " + twoDigits(end.day);
+      } else {
+        display +=
+          " — " +
+          twoDigits(end.year % 100) +
+          "." +
+          twoDigits(end.month) +
+          "." +
+          twoDigits(end.day);
+      }
+    }
+    return display;
+  }
+
+  function updateExistingOptions() {
+    if (!existingField || !existingSelect) {
+      return;
+    }
+    var start = dateParts(dateInput.value);
+    existingSelect.textContent = "";
+    var placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "새 항목으로 추가";
+    existingSelect.appendChild(placeholder);
+
+    if (start) {
+      var key = twoDigits(start.year % 100) + twoDigits(start.month) + twoDigits(start.day);
+      var seen = {};
+      chronicleEntries.forEach(function (entry) {
+        if (entry.key !== key || seen[entry.text]) {
+          return;
+        }
+        seen[entry.text] = true;
+        var option = document.createElement("option");
+        option.value = entry.text;
+        option.textContent = entry.text.length > 60 ? entry.text.slice(0, 60) + "…" : entry.text;
+        existingSelect.appendChild(option);
+      });
+    }
+    existingField.hidden = existingSelect.options.length <= 1;
+
+    // If the date changed, keep "기존 항목에 추가" only when the text still matches.
+    if (modeSelect && modeSelect.value === "attach") {
+      var stillThere = Array.prototype.some.call(existingSelect.options, function (option) {
+        return option.value && option.value === textInput.value;
+      });
+      if (stillThere) {
+        existingSelect.value = textInput.value;
+      } else {
+        modeSelect.value = "new";
+        existingSelect.value = "";
+      }
+    }
+  }
+
+  function loadChronicleEntries() {
+    fetch("./index.html", { cache: "no-cache" })
+      .then(function (response) {
+        return response.ok ? response.text() : "";
+      })
+      .then(function (html) {
+        if (!html) {
+          return;
+        }
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        Array.prototype.forEach.call(doc.querySelectorAll(".chrono__item"), function (item) {
+          var dateEl = item.querySelector(".chrono__date");
+          var textEl = item.querySelector(".chrono__text");
+          var match = dateEl && /(\d{2})\.(\d{2})\.(\d{2})/.exec(dateEl.textContent);
+          if (match && textEl) {
+            chronicleEntries.push({
+              key: match[1] + match[2] + match[3],
+              text: textEl.textContent.trim(),
+            });
+          }
+        });
+        updateExistingOptions();
+      })
+      .catch(function () {});
+  }
+
   function buildMeta(id, fileNames) {
     var mode =
       modeSelect && modeSelect.value === "attach"
@@ -206,7 +324,7 @@
       "### 추가 방식\n\n" +
       mode +
       "\n\n### 날짜\n\n" +
-      dateInput.value.trim() +
+      buildDateString() +
       "\n\n### 배지 (선택)\n\n" +
       (badgeInput.value.trim() || "_No response_") +
       "\n\n### 문구 (desc)\n\n" +
@@ -220,14 +338,18 @@
   async function handleSubmit(event) {
     event.preventDefault();
 
-    var dateValue = dateInput.value.trim();
     var textValue = textInput.value.trim();
     var files = filesInput.files ? Array.prototype.slice.call(filesInput.files) : [];
     var authToken = tokenInput.value.trim() || token;
 
-    if (!DATE_RE.test(dateValue)) {
-      setStatus("날짜를 확인해주세요. 예: 26.12.25 또는 26.12.06 - 07", "error");
+    if (!dateParts(dateInput.value)) {
+      setStatus("날짜를 선택해주세요.", "error");
       dateInput.focus();
+      return;
+    }
+    if (dateEndInput && dateEndInput.value && dateEndInput.value < dateInput.value) {
+      setStatus("끝 날짜가 시작 날짜보다 빠릅니다.", "error");
+      dateEndInput.focus();
       return;
     }
     if (!textValue) {
@@ -283,12 +405,33 @@
       setStatus("보냈습니다! 보통 1~2분 안에 유호의 연대기에 올라갑니다.", "success");
       form.reset();
       tokenInput.value = token;
+      updateExistingOptions();
     } catch (error) {
       setStatus(error.message || "전송에 실패했습니다.", "error");
     } finally {
       submitButton.disabled = false;
     }
   }
+
+  dateInput.addEventListener("change", updateExistingOptions);
+  if (dateEndInput) {
+    dateEndInput.addEventListener("change", updateExistingOptions);
+  }
+
+  if (existingSelect) {
+    existingSelect.addEventListener("change", function () {
+      if (existingSelect.value) {
+        textInput.value = existingSelect.value;
+        if (modeSelect) {
+          modeSelect.value = "attach";
+        }
+      } else if (modeSelect) {
+        modeSelect.value = "new";
+      }
+    });
+  }
+
+  loadChronicleEntries();
 
   form.addEventListener("submit", handleSubmit);
 })();

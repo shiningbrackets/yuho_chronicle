@@ -64,7 +64,7 @@ VIDEO_CRF = 26
 
 DATE_INPUT_RE = re.compile(
     r"^(\d{2,4})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})"
-    r"(?:\s*(?:—|–|-|~)\s*(\d{1,2}))?$"
+    r"(?:\s*(?:—|–|-|~)\s*(?:(\d{2,4})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*)?(\d{1,2}))?$"
 )
 
 ITEM_RE = re.compile(r'<li class="chrono__item[^"]*"[^>]*>.*?</li>', re.S)
@@ -173,20 +173,29 @@ def normalize_date(raw: str):
     match = DATE_INPUT_RE.match(text)
     if not match:
         raise ValidationError("날짜 형식이 올바르지 않습니다. 예: 26.12.25 또는 26.12.06 - 07")
-    year_raw, month_raw, day_raw, end_day_raw = match.groups()
+    year_raw, month_raw, day_raw, end_year_raw, end_month_raw, end_day_raw = match.groups()
     year = int(year_raw) % 100
     month = int(month_raw)
     day = int(day_raw)
-    end_day = int(end_day_raw) if end_day_raw else None
     if not 1 <= month <= 12:
         raise ValidationError("날짜의 월이 올바르지 않습니다.")
     if not 1 <= day <= 31:
         raise ValidationError("날짜의 일이 올바르지 않습니다.")
     display = f"{year:02d}.{month:02d}.{day:02d}"
-    if end_day is not None:
-        if not day <= end_day <= 31:
+    if end_day_raw:
+        end_day = int(end_day_raw)
+        if not 1 <= end_day <= 31:
             raise ValidationError("기간의 끝 날짜가 올바르지 않습니다.")
-        display += f" — {end_day:02d}"
+        if end_year_raw or end_month_raw:
+            end_year = int(end_year_raw) % 100 if end_year_raw else year
+            end_month = int(end_month_raw) if end_month_raw else month
+            if not 1 <= end_month <= 12:
+                raise ValidationError("기간의 끝 월이 올바르지 않습니다.")
+            display += f" — {end_year:02d}.{end_month:02d}.{end_day:02d}"
+        else:
+            if end_day < day:
+                raise ValidationError("기간의 끝 날짜가 시작 날짜보다 빠릅니다.")
+            display += f" — {end_day:02d}"
     folder_date = f"{year:02d}{month:02d}{day:02d}"
     return display, (year, month, day), folder_date
 

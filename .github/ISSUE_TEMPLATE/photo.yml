@@ -17,7 +17,7 @@ body:
     id: date
     attributes:
       label: 날짜
-      description: "예: 26.12.25 / 기간이면: 26.12.06 - 07 (연대기 헤더에 그대로 표시됩니다)"
+      description: "예: 26.12.25 / 기간이면: 26.12.06 - 07 또는 26.12.30 - 27.01.02 (연대기 헤더에 그대로 표시됩니다)"
       placeholder: "26.12.25"
     validations:
       required: true

@@ -387,6 +387,11 @@ def normalize_items(markup: str, from_index: int = 0) -> str:
                     classes = [name for name in classes if name != "is-alt"]
                 block = '<li class="' + " ".join(classes) + '"' + block[class_match.end():]
                 out = out[:start] + block + out[end:]
+            # keep the reveal animation coming from the side the entry sits on
+            side = "right" if desired[index] else "left"
+            block = out[start:end]
+            block = re.sub(r'data-reveal="(left|right)"', f'data-reveal="{side}"', block, count=1)
+            out = out[:start] + block + out[end:]
 
         prefix = out[:start]
         comment_match = re.search(r"<!--\s*\d+\s*-->\s*$", prefix)

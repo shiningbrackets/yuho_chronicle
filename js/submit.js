@@ -65,7 +65,6 @@
   var existingSelect = document.getElementById("f-existing");
   var textInput = document.getElementById("f-text");
   var badgeInput = document.getElementById("f-badge");
-  var modeSelect = document.getElementById("f-mode");
   var filesInput = document.getElementById("f-files");
   var tokenInput = document.getElementById("f-token");
   var submitButton = document.getElementById("submitButton");
@@ -268,17 +267,12 @@
     }
     existingField.hidden = existingSelect.options.length <= 1;
 
-    // If the date changed, keep "기존 항목에 추가" only when the text still matches.
-    if (modeSelect && modeSelect.value === "attach") {
-      var stillThere = Array.prototype.some.call(existingSelect.options, function (option) {
-        return option.value && option.value === textInput.value;
-      });
-      if (stillThere) {
-        existingSelect.value = textInput.value;
-      } else {
-        modeSelect.value = "new";
-        existingSelect.value = "";
-      }
+    // Keep the selection only if that record still exists for the new date.
+    var stillThere = Array.prototype.some.call(existingSelect.options, function (option) {
+      return option.value && option.value === existingSelect.value;
+    });
+    if (!stillThere) {
+      existingSelect.value = "";
     }
   }
 
@@ -309,8 +303,9 @@
   }
 
   function buildMeta(id, fileNames) {
+    // Picking an existing record means "attach"; otherwise it is a new entry.
     var mode =
-      modeSelect && modeSelect.value === "attach"
+      existingSelect && existingSelect.value
         ? "기존 항목에 추가 (중복 방지)"
         : "새 항목으로 추가 (기본)";
     var media = fileNames.length
@@ -422,14 +417,16 @@
     existingSelect.addEventListener("change", function () {
       if (existingSelect.value) {
         textInput.value = existingSelect.value;
-        if (modeSelect) {
-          modeSelect.value = "attach";
-        }
-      } else if (modeSelect) {
-        modeSelect.value = "new";
       }
     });
   }
+
+  // Editing the text after picking a record means it is no longer that record.
+  textInput.addEventListener("input", function () {
+    if (existingSelect && existingSelect.value && existingSelect.value !== textInput.value.trim()) {
+      existingSelect.value = "";
+    }
+  });
 
   loadChronicleEntries();
 

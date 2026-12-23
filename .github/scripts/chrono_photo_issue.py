@@ -191,12 +191,19 @@ def normalize_date(raw: str):
     return display, (year, month, day), folder_date
 
 
+def plain_text(fragment: str) -> str:
+    """Visible text of an HTML fragment (tags stripped, entities decoded)."""
+    return collapse(html.unescape(re.sub(r"<[^>]+>", "", fragment or "")))
+
+
 def parse_issue_body(body: str) -> dict:
-    fields = {"date": "", "badge": "", "caption": "", "text": ""}
+    fields = {"date": "", "badge": "", "caption": "", "text": "", "mode": ""}
 
     for title, value in extract_sections(body):
         key = None
-        if "날짜" in title:
+        if "추가 방식" in title:
+            key = "mode"
+        elif "날짜" in title:
             key = "date"
         elif "배지" in title:
             key = "badge"
@@ -209,11 +216,17 @@ def parse_issue_body(body: str) -> dict:
 
     # Fallback for issues written manually as "날짜: ..." lines.
     for line in (body or "").splitlines():
-        match = re.match(r"^\s*(날짜|배지|캡션|문구|내용)\s*[:：]\s*(.+?)\s*$", line)
+        match = re.match(r"^\s*(추가\s*방식|날짜|배지|캡션|문구|내용)\s*[:：]\s*(.+?)\s*$", line)
         if not match:
             continue
         name, value = match.groups()
-        key = {"날짜": "date", "배지": "badge", "캡션": "caption", "문구": "text", "내용": "text"}[name]
+        key = {
+            "날짜": "date",
+            "배지": "badge",
+            "캡션": "caption",
+            "문구": "text",
+            "내용": "text",
+        }.get(name, "mode")
         if not fields[key]:
             fields[key] = clean_field(value)
 
@@ -259,6 +272,7 @@ def parse_issue_body(body: str) -> dict:
         "text": text,
         "caption": caption,
         "badge": badge,
+        "mode": "attach" if "기존" in fields["mode"] else "new",
         "media_urls": media_urls,
     }
 
@@ -398,53 +412,63 @@ def parse_chrono_items(markup: str):
     return items
 
 
-def build_media_lines(spec: dict, folder_rel: str, bases: list, videos: list) -> list:
+def build_media_anchor_lines(spec: dict, folder_rel: str, bases: list, videos: list) -> list:
     caption = spec["caption"]
     lines = []
-    if bases or videos:
-        label = []
-        if bases:
-            label.append(f"사진 {len(bases)}장")
-        if videos:
-            label.append(f"영상 {len(videos)}개")
+    for index, base in enumerate(bases, 1):
+        rel = f"./{folder_rel}/{base}"
         lines.append(
-            f'              <div class="chrono__gallery" role="group" aria-label="{esc(caption)} {"·".join(label)}">'
+            f'                <a class="chrono__photo" href="{rel}.jpg" data-src="{rel}.jpg" '
+            f'data-webp="{rel}.webp" data-caption="{esc(caption)}" '
+            f'aria-label="{esc(caption)} 사진 {index} 원본 보기">'
         )
-        for index, base in enumerate(bases, 1):
-            rel = f"./{folder_rel}/{base}"
-            lines.append(
-                f'                <a class="chrono__photo" href="{rel}.jpg" data-src="{rel}.jpg" '
-                f'data-webp="{rel}.webp" data-caption="{esc(caption)}" '
-                f'aria-label="{esc(caption)} 사진 {index} 원본 보기">'
-            )
-            lines.append("                  <picture>")
-            lines.append(f'                    <source srcset="{rel}_thumb.webp" type="image/webp" />')
-            lines.append(
-                f'                    <img src="{rel}_thumb.jpg" alt="{esc(caption)} 사진 {index}" '
-                f'width="400" height="400" loading="lazy" decoding="async" />'
-            )
-            lines.append("                  </picture>")
-            lines.append("                </a>")
-        for index, video in enumerate(videos, 1):
-            rel = f"./{folder_rel}/{video['src']}"
-            thumb = video.get("thumb") or video.get("poster") or ""
-            if not thumb:
-                continue
-            poster = f' data-poster="./{folder_rel}/{video["poster"]}"' if video.get("poster") else ""
-            lines.append(
-                f'                <a class="chrono__photo chrono__video" href="{rel}" data-src="{rel}" '
-                f'data-type="video"{poster} data-caption="{esc(caption)}" '
-                f'aria-label="{esc(caption)} 영상 {index} 재생">'
-            )
-            lines.append("                  <picture>")
-            lines.append(f'                    <source srcset="./{folder_rel}/{thumb}.webp" type="image/webp" />')
-            lines.append(
-                f'                    <img src="./{folder_rel}/{thumb}.jpg" alt="{esc(caption)} 영상 {index}" '
-                f'width="400" height="400" loading="lazy" decoding="async" />'
-            )
-            lines.append("                  </picture>")
-            lines.append('                  <span class="chrono__video-badge" aria-hidden="true"></span>')
-            lines.append("                </a>")
+        lines.append("                  <picture>")
+        lines.append(f'                    <source srcset="{rel}_thumb.webp" type="image/webp" />')
+        lines.append(
+            f'                    <img src="{rel}_thumb.jpg" alt="{esc(caption)} 사진 {index}" '
+            f'width="400" height="400" loading="lazy" decoding="async" />'
+        )
+        lines.append("                  </picture>")
+        lines.append("                </a>")
+    for index, video in enumerate(videos, 1):
+        rel = f"./{folder_rel}/{video['src']}"
+        thumb = video.get("thumb") or video.get("poster") or ""
+        if not thumb:
+            continue
+        poster = f' data-poster="./{folder_rel}/{video["poster"]}"' if video.get("poster") else ""
+        lines.append(
+            f'                <a class="chrono__photo chrono__video" href="{rel}" data-src="{rel}" '
+            f'data-type="video"{poster} data-caption="{esc(caption)}" '
+            f'aria-label="{esc(caption)} 영상 {index} 재생">'
+        )
+        lines.append("                  <picture>")
+        lines.append(f'                    <source srcset="./{folder_rel}/{thumb}.webp" type="image/webp" />')
+        lines.append(
+            f'                    <img src="./{folder_rel}/{thumb}.jpg" alt="{esc(caption)} 영상 {index}" '
+            f'width="400" height="400" loading="lazy" decoding="async" />'
+        )
+        lines.append("                  </picture>")
+        lines.append('                  <span class="chrono__video-badge" aria-hidden="true"></span>')
+        lines.append("                </a>")
+    return lines
+
+
+def gallery_label(spec: dict, bases: list, videos: list) -> str:
+    label = []
+    if bases:
+        label.append(f"사진 {len(bases)}장")
+    if videos:
+        label.append(f"영상 {len(videos)}개")
+    return esc(spec["caption"]) + (" " + "·".join(label) if label else "")
+
+
+def build_media_lines(spec: dict, folder_rel: str, bases: list, videos: list) -> list:
+    lines = []
+    if bases or videos:
+        lines.append(
+            f'              <div class="chrono__gallery" role="group" aria-label="{gallery_label(spec, bases, videos)}">'
+        )
+        lines.extend(build_media_anchor_lines(spec, folder_rel, bases, videos))
         lines.append("              </div>")
     return lines
 
@@ -480,9 +504,64 @@ def find_matching_item(markup: str, spec: dict):
         text_match = re.search(r'<p class="chrono__text">(.*?)</p>', block, re.S)
         if not text_match:
             continue
-        if html.unescape(text_match.group(1)).strip() == spec["text"]:
+        if plain_text(text_match.group(1)) == spec["text"]:
             return item, block
     return None, None
+
+
+def find_gallery_span(block: str):
+    """(start, end) of the first .chrono__gallery div, matching nested divs."""
+    start = block.find('<div class="chrono__gallery"')
+    if start < 0:
+        return None
+    depth = 0
+    for match in re.finditer(r"<div\b|</div>", block[start:]):
+        if match.group(0) == "</div>":
+            depth -= 1
+            if depth == 0:
+                return start, start + match.end()
+        else:
+            depth += 1
+    return None
+
+
+def describe_candidates(markup: str, spec: dict) -> list:
+    """Entries that look like the target, to help the user copy an exact date/text."""
+    rows = []
+    for item in parse_chrono_items(markup):
+        block = markup[item["start"]:item["end"]]
+        date_match = ITEM_DATE_RE.search(block)
+        text_match = re.search(r'<p class="chrono__text">(.*?)</p>', block, re.S)
+        date = date_match.group(1).strip() if date_match else "?"
+        text = plain_text(text_match.group(1)) if text_match else ""
+        if item["key"] == spec["date_key"] or text.startswith(spec["text"][:8]):
+            rows.append(f"- `{date}` {text[:70]}")
+    return rows[:8]
+
+
+def image_fingerprint(image: Image.Image) -> int:
+    """64-bit difference hash; robust against re-encoding and resolution changes."""
+    small = ImageOps.grayscale(image).resize((9, 8), Image.LANCZOS)
+    pixels = list(small.getdata())
+    bits = 0
+    for row in range(8):
+        for col in range(8):
+            bits = (bits << 1) | (1 if pixels[row * 9 + col] > pixels[row * 9 + col + 1] else 0)
+    return bits
+
+
+def fingerprint_path(path: Path):
+    try:
+        with Image.open(path) as image:
+            return image_fingerprint(image.convert("RGB"))
+    except Exception:
+        return None
+
+
+def is_duplicate_fingerprint(fingerprint, existing: list, threshold: int = 6) -> bool:
+    if fingerprint is None:
+        return False
+    return any(bin(fingerprint ^ old).count("1") <= threshold for old in existing)
 
 
 def normalize_items(markup: str, from_index: int = 0) -> str:
@@ -545,11 +624,41 @@ def insert_entry(markup: str, spec: dict, folder_rel: str, bases: list, videos: 
     # Same date + same text already on the page: add the new media to it.
     existing, existing_block = find_matching_item(markup, spec)
     if existing is not None:
-        body_close = existing_block.rindex("</div>")
-        line_start = existing_block.rfind("\n", 0, body_close) + 1
-        insert_at = existing["start"] + line_start
-        media_lines = "\n".join(build_media_lines(spec, folder_rel, bases, videos)) + "\n"
-        return markup[:insert_at] + media_lines + markup[insert_at:]
+        anchors = "\n".join(build_media_anchor_lines(spec, folder_rel, bases, videos))
+        span = find_gallery_span(existing_block)
+        if span is not None:
+            gallery_close = existing_block.rfind("</div>", span[0], span[1])
+            line_start = existing_block.rfind("\n", 0, gallery_close) + 1
+            merged = existing_block[:line_start] + anchors + "\n" + existing_block[line_start:]
+        else:
+            body_close = existing_block.rindex("</div>")
+            line_start = existing_block.rfind("\n", 0, body_close) + 1
+            gallery = (
+                f'              <div class="chrono__gallery" role="group" aria-label="{gallery_label(spec, bases, videos)}">\n'
+                + anchors
+                + "\n              </div>\n"
+            )
+            merged = existing_block[:line_start] + gallery + existing_block[line_start:]
+
+        photo_count = len(re.findall(r'class="chrono__photo(?! chrono__video)', merged))
+        video_count = len(re.findall(r'class="chrono__photo chrono__video"', merged))
+        label = []
+        if photo_count:
+            label.append(f"사진 {photo_count}장")
+        if video_count:
+            label.append(f"영상 {video_count}개")
+        if label:
+            merged = re.sub(
+                r'(<div class="chrono__gallery"[^>]*aria-label=")[^"]*(")',
+                lambda match: match.group(1)
+                + esc(spec["caption"])
+                + " "
+                + "·".join(label)
+                + match.group(2),
+                merged,
+                count=1,
+            )
+        return markup[: existing["start"]] + merged + markup[existing["end"]:]
 
     position = 0
     for index, item in enumerate(items):
@@ -586,6 +695,25 @@ def apply_entry(repo_root: Path, spec: dict, issue_number: int, download_fn) -> 
         raise RuntimeError("index.html not found in repository root")
     markup = index_path.read_text(encoding="utf-8")
 
+    existing, existing_block = find_matching_item(markup, spec)
+    if spec.get("mode") == "attach" and existing is None:
+        candidates = describe_candidates(markup, spec)
+        detail = "\n\n비슷한 항목:\n" + "\n".join(candidates) if candidates else ""
+        raise ValidationError(
+            "기존 항목을 찾지 못했습니다. 날짜와 문구를 사이트의 항목과 똑같이 적어주세요."
+            + detail
+        )
+
+    # Skip photos/videos that already exist in the target entry (perceptual hash).
+    existing_fingerprints = []
+    if existing_block:
+        for rel in re.findall(r'(?:href|src|data-src|data-poster)="\./([^"]+)"', existing_block):
+            target = repo_root / rel
+            if target.is_file():
+                fingerprint = fingerprint_path(target)
+                if fingerprint is not None:
+                    existing_fingerprints.append(fingerprint)
+
     sequence = 1
     while (repo_root / "album" / f"{spec['folder_date']}_{sequence:02d}").exists():
         sequence += 1
@@ -600,6 +728,7 @@ def apply_entry(repo_root: Path, spec: dict, issue_number: int, download_fn) -> 
     bases = []
     sizes = []
     videos = []
+    duplicates = 0
     try:
         for index, url in enumerate(spec["media_urls"], 1):
             try:
@@ -613,20 +742,47 @@ def apply_entry(repo_root: Path, spec: dict, issue_number: int, download_fn) -> 
                     size = process_photo(raw, folder_path / base)
                 except Exception as exc:
                     raise ValidationError(f"{index}번째 사진을 이미지로 읽지 못했습니다: {exc}")
+                if is_duplicate_fingerprint(
+                    fingerprint_path(folder_path / (base + "_thumb.jpg")), existing_fingerprints
+                ):
+                    for suffix in (".jpg", ".webp", "_thumb.jpg", "_thumb.webp"):
+                        (folder_path / (base + suffix)).unlink(missing_ok=True)
+                    duplicates += 1
+                    continue
                 bases.append(base)
                 sizes.append(size)
             elif kind == "video":
                 stem = folder_path / f"video_{len(videos) + 1:02d}"
                 try:
-                    videos.append(process_video(raw, stem))
+                    info = process_video(raw, stem)
                 except ValidationError:
                     raise
                 except Exception as exc:
                     raise ValidationError(f"{index}번째 영상을 처리하지 못했습니다: {exc}")
+                video_thumb = folder_path / (info["thumb"] + ".jpg") if info.get("thumb") else None
+                if is_duplicate_fingerprint(
+                    fingerprint_path(video_thumb) if video_thumb else None, existing_fingerprints
+                ):
+                    for name in (
+                        info["src"],
+                        info.get("poster"),
+                        (info["thumb"] + ".jpg") if info.get("thumb") else None,
+                        (info["thumb"] + ".webp") if info.get("thumb") else None,
+                    ):
+                        if name:
+                            (folder_path / name).unlink(missing_ok=True)
+                    duplicates += 1
+                    continue
+                videos.append(info)
             else:
                 raise ValidationError(
                     f"{index}번째 파일이 사진/영상이 아닙니다. 사진 또는 짧은 mp4 영상을 올려주세요."
                 )
+
+        if not bases and not videos:
+            if duplicates:
+                raise ValidationError("이미 이 항목에 들어 있는 사진/영상입니다. 새 파일을 올려주세요.")
+            raise ValidationError("추가할 사진/영상이 없습니다.")
 
         new_markup = insert_entry(markup, spec, folder_rel, bases, videos)
         index_path.write_text(new_markup, encoding="utf-8", newline="\n")
@@ -638,6 +794,8 @@ def apply_entry(repo_root: Path, spec: dict, issue_number: int, download_fn) -> 
         "folder": folder_rel,
         "photos": len(bases),
         "videos": len(videos),
+        "duplicates": duplicates,
+        "merged": existing is not None,
         "sizes": sizes,
         "issue": issue_number,
     }
@@ -834,7 +992,8 @@ def main() -> int:
             token,
             "\n".join(
                 [
-                    "✅ 연대기에 추가했습니다.",
+                    "✅ 연대기에 추가했습니다."
+                    + (" (기존 항목에 병합)" if result.get("merged") else ""),
                     "",
                     f"- 날짜: `{spec['date_display']}`",
                     f"- 문구: {spec['text']}",
@@ -847,7 +1006,8 @@ def main() -> int:
                         )
                         if part
                     )
-                    + f" → `{result['folder']}/`",
+                    + f" → `{result['folder']}/`"
+                    + (f" (이미 있던 {result['duplicates']}개 제외)" if result.get("duplicates") else ""),
                     f"- 커밋: `{sha}` (main)",
                     f"- 사이트: {SITE_URL} (GitHub Pages 반영까지 보통 1~2분)",
                 ]

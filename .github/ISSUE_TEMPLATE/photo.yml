@@ -45,6 +45,16 @@ body:
       render: text
     validations:
       required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 추가 방식
+      description: "이미 있는 항목에 사진/영상을 더할 때는 '기존 항목에 추가'를 고르세요. 날짜·문구가 사이트의 항목과 정확히 같아야 하며, 못 찾으면 새 항목을 만들지 않고 이유를 댓글로 알려줍니다."
+      options:
+        - 새 항목으로 추가 (기본)
+        - 기존 항목에 추가 (중복 방지)
+    validations:
+      required: false
   - type: textarea
     id: photos
     attributes:

@@ -1,0 +1,648 @@
+#!/usr/bin/env python3
+"""Apply a "chrono photo issue" to the Chronicle site.
+
+Runs inside GitHub Actions when the repository owner opens/edits an issue from
+the "연대기 사진 추가" issue form. It
+
+  1. validates the issue fields (date / badge / caption / text / photos),
+  2. downloads the uploaded issue images,
+  3. converts them with the same pipeline used locally
+     (exif transpose, long side 1600px JPG+WEBP 84%, 400x400 thumbs 82%,
+      white-padded thumbs for extreme aspect ratios),
+  4. writes album/<YYMMDD_01>/photo_NN.* and inserts a new chrono entry into
+     index.html at its chronological position,
+  5. commits + pushes to main, requests a GitHub Pages build if needed,
+     comments the result on the issue and closes it.
+
+Project rules honored: dates come only from the issue's explicit 날짜 field;
+captions/alt contain no invented dates.
+"""
+
+from __future__ import annotations
+
+import html
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from PIL import Image, ImageOps
+
+try:
+    import pillow_heif
+
+    pillow_heif.register_heif_opener()
+except Exception:  # pragma: no cover - HEIC support is best effort
+    pass
+
+
+MAX_PHOTOS = 20
+MAX_DOWNLOAD_BYTES = 30 * 1024 * 1024  # 30 MB per image
+LONG_SIDE = 1600
+THUMB_SIZE = 400
+
+SITE_URL = "https://shiningbrackets.github.io/yuho_chronicle/"
+
+IMAGE_RE = re.compile(
+    r'!\[[^\]]*\]\((https?://[^)\s]+)\)'
+    r'|<img[^>]*\ssrc=["\'](https?://[^"\']+)["\']',
+    re.IGNORECASE,
+)
+
+DATE_INPUT_RE = re.compile(
+    r"^(\d{2,4})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})"
+    r"(?:\s*(?:—|–|-|~)\s*(\d{1,2}))?$"
+)
+
+ITEM_RE = re.compile(r'<li class="chrono__item[^"]*"[^>]*>.*?</li>', re.S)
+ITEM_CLASS_RE = re.compile(r'^<li class="([^"]*)"')
+ITEM_DATE_RE = re.compile(r'<p class="chrono__date">([^<]+)</p>')
+DATE_KEY_RE = re.compile(r"(\d{2})\.(\d{2})\.(\d{2})")
+
+
+class ValidationError(Exception):
+    """User-facing validation problem (posted back to the issue)."""
+
+
+# --------------------------------------------------------------------------
+# Issue parsing
+# --------------------------------------------------------------------------
+
+
+def esc(value: str) -> str:
+    return html.escape(value or "", quote=True)
+
+
+def clean_field(value: str) -> str:
+    text = (value or "").strip()
+    if text.lower() in ("_no response_", "no response", "_no_response_"):
+        return ""
+    return text
+
+
+def collapse(value: str) -> str:
+    return " ".join((value or "").split())
+
+
+def extract_sections(body: str):
+    sections = []
+    title = None
+    lines = []
+    for line in (body or "").splitlines():
+        match = re.match(r"^#{1,6}\s+(.*\S)\s*$", line)
+        if match:
+            if title is not None:
+                sections.append((title, "\n".join(lines).strip()))
+            title = match.group(1).strip()
+            lines = []
+        elif title is not None:
+            lines.append(line)
+    if title is not None:
+        sections.append((title, "\n".join(lines).strip()))
+    return sections
+
+
+def is_allowed_attachment_url(url: str) -> bool:
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme != "https":
+        return False
+    host = (parsed.hostname or "").lower()
+    path = parsed.path or ""
+    if host == "github.com":
+        return path.startswith("/user-attachments/assets/") and len(path) > len("/user-attachments/assets/")
+    if host in (
+        "user-images.githubusercontent.com",
+        "private-user-images.githubusercontent.com",
+        "objects.githubusercontent.com",
+    ):
+        return True
+    return bool(re.fullmatch(r"github-production-user-asset-[a-z0-9]+\.s3\.amazonaws\.com", host))
+
+
+def normalize_date(raw: str):
+    text = clean_field(raw)
+    if not text:
+        raise ValidationError("날짜가 비어 있습니다. 예: 26.12.25 또는 기간이면 26.12.06 - 07")
+    match = DATE_INPUT_RE.match(text)
+    if not match:
+        raise ValidationError("날짜 형식이 올바르지 않습니다. 예: 26.12.25 또는 26.12.06 - 07")
+    year_raw, month_raw, day_raw, end_day_raw = match.groups()
+    year = int(year_raw) % 100
+    month = int(month_raw)
+    day = int(day_raw)
+    end_day = int(end_day_raw) if end_day_raw else None
+    if not 1 <= month <= 12:
+        raise ValidationError("날짜의 월이 올바르지 않습니다.")
+    if not 1 <= day <= 31:
+        raise ValidationError("날짜의 일이 올바르지 않습니다.")
+    display = f"{year:02d}.{month:02d}.{day:02d}"
+    if end_day is not None:
+        if not day <= end_day <= 31:
+            raise ValidationError("기간의 끝 날짜가 올바르지 않습니다.")
+        display += f" — {end_day:02d}"
+    folder_date = f"{year:02d}{month:02d}{day:02d}"
+    return display, (year, month, day), folder_date
+
+
+def parse_issue_body(body: str) -> dict:
+    fields = {"date": "", "badge": "", "caption": "", "text": ""}
+
+    for title, value in extract_sections(body):
+        key = None
+        if "날짜" in title:
+            key = "date"
+        elif "배지" in title:
+            key = "badge"
+        elif "캡션" in title:
+            key = "caption"
+        elif "문구" in title or "내용" in title:
+            key = "text"
+        if key and not fields[key]:
+            fields[key] = clean_field(value)
+
+    # Fallback for issues written manually as "날짜: ..." lines.
+    for line in (body or "").splitlines():
+        match = re.match(r"^\s*(날짜|배지|캡션|문구|내용)\s*[:：]\s*(.+?)\s*$", line)
+        if not match:
+            continue
+        name, value = match.groups()
+        key = {"날짜": "date", "배지": "badge", "캡션": "caption", "문구": "text", "내용": "text"}[name]
+        if not fields[key]:
+            fields[key] = clean_field(value)
+
+    date_display, date_key, folder_date = normalize_date(fields["date"])
+
+    text = collapse(fields["text"])
+    if not text:
+        raise ValidationError("문구가 비어 있습니다. 타임라인에 표시할 한 줄 설명을 적어주세요.")
+    if len(text) > 300:
+        raise ValidationError("문구가 너무 깁니다 (300자 이하).")
+
+    caption = collapse(fields["caption"])
+    if not caption:
+        caption = re.sub(r"[.!?。…\s]+$", "", text).strip()
+    if not caption:
+        caption = "사진"
+    if len(caption) > 120:
+        raise ValidationError("캡션이 너무 깁니다 (120자 이하).")
+    if "data-caption" in caption.lower():
+        caption = caption.replace("<", "‹").replace(">", "›")
+
+    badge = collapse(fields["badge"])
+    if len(badge) > 40:
+        raise ValidationError("배지가 너무 깁니다 (40자 이하).")
+
+    image_urls = []
+    raw_urls = []
+    for match in IMAGE_RE.finditer(body or ""):
+        url = match.group(1) or match.group(2)
+        raw_urls.append(url)
+    if not raw_urls:
+        raise ValidationError(
+            "사진이 없습니다. '사진' 칸에 업로드하거나, 이 이슈에 사진 댓글을 달아주세요."
+        )
+    for url in raw_urls:
+        if not is_allowed_attachment_url(url):
+            raise ValidationError(
+                "허용되지 않는 이미지 주소가 있습니다. 외부 링크 대신 사진을 직접 업로드해주세요."
+            )
+        if url not in image_urls:
+            image_urls.append(url)
+    if len(image_urls) > MAX_PHOTOS:
+        raise ValidationError(f"사진이 너무 많습니다 (최대 {MAX_PHOTOS}장).")
+
+    return {
+        "date_display": date_display,
+        "date_key": date_key,
+        "folder_date": folder_date,
+        "text": text,
+        "caption": caption,
+        "badge": badge,
+        "image_urls": image_urls,
+    }
+
+
+# --------------------------------------------------------------------------
+# Image processing (mirrors the local album pipeline)
+# --------------------------------------------------------------------------
+
+
+def process_photo(raw: bytes, dest_stem: Path):
+    image = Image.open(io.BytesIO(raw))
+    image = ImageOps.exif_transpose(image)
+    if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
+        rgba = image.convert("RGBA")
+        background = Image.new("RGB", rgba.size, (255, 255, 255))
+        background.paste(rgba, mask=rgba.split()[-1])
+        image = background
+    elif image.mode != "RGB":
+        image = image.convert("RGB")
+
+    width, height = image.size
+    long_side = max(width, height)
+    if long_side > LONG_SIDE:
+        scale = LONG_SIDE / long_side
+        image = image.resize(
+            (max(1, round(width * scale)), max(1, round(height * scale))), Image.LANCZOS
+        )
+    stem = str(dest_stem)
+    image.save(stem + ".jpg", quality=84, optimize=True)
+    image.save(stem + ".webp", quality=84, method=4)
+
+    ratio = min(width, height) / max(width, height)
+    if ratio < 0.4:
+        # Wide screenshots / extreme panoramas: pad on white instead of cropping.
+        canvas = Image.new("RGB", (THUMB_SIZE, THUMB_SIZE), (255, 255, 255))
+        tw, th = image.size
+        scale = min(THUMB_SIZE / tw, THUMB_SIZE / th)
+        small = image.resize((max(1, round(tw * scale)), max(1, round(th * scale))), Image.LANCZOS)
+        canvas.paste(small, ((THUMB_SIZE - small.size[0]) // 2, (THUMB_SIZE - small.size[1]) // 2))
+        thumb = canvas
+    else:
+        thumb = ImageOps.fit(image, (THUMB_SIZE, THUMB_SIZE), Image.LANCZOS, centering=(0.5, 0.5))
+    thumb.save(stem + "_thumb.jpg", quality=82)
+    thumb.save(stem + "_thumb.webp", quality=82)
+    return image.size
+
+
+# --------------------------------------------------------------------------
+# index.html insertion
+# --------------------------------------------------------------------------
+
+
+def parse_chrono_items(markup: str):
+    items = []
+    for match in ITEM_RE.finditer(markup):
+        block = match.group(0)
+        date_match = ITEM_DATE_RE.search(block)
+        key = None
+        if date_match:
+            key_match = DATE_KEY_RE.search(date_match.group(1))
+            if key_match:
+                key = tuple(int(value) for value in key_match.groups())
+        class_match = ITEM_CLASS_RE.match(block)
+        items.append(
+            {
+                "start": match.start(),
+                "end": match.end(),
+                "key": key,
+                "is_alt": bool(class_match and "is-alt" in class_match.group(1)),
+            }
+        )
+    return items
+
+
+def build_item_block(spec: dict, folder_rel: str, bases: list, is_alt: bool, number: int) -> str:
+    caption = spec["caption"]
+    lines = []
+    lines.append(f"          <!-- {number} -->")
+    if is_alt:
+        lines.append('          <li class="chrono__item is-alt reveal" data-reveal="right">')
+    else:
+        lines.append('          <li class="chrono__item reveal" data-reveal="left">')
+    lines.append('            <div class="chrono__meta">')
+    lines.append(f'              <p class="chrono__date">{esc(spec["date_display"])}</p>')
+    lines.append("            </div>")
+    lines.append('            <div class="chrono__body">')
+    if spec.get("badge"):
+        lines.append(f'              <span class="chrono__badge">{esc(spec["badge"])}</span>')
+    lines.append(f'              <p class="chrono__text">{esc(spec["text"])}</p>')
+    lines.append(
+        f'              <div class="chrono__gallery" role="group" aria-label="{esc(caption)} 사진 {len(bases)}장">'
+    )
+    for index, base in enumerate(bases, 1):
+        rel = f"./{folder_rel}/{base}"
+        lines.append(
+            f'                <a class="chrono__photo" href="{rel}.jpg" data-src="{rel}.jpg" '
+            f'data-webp="{rel}.webp" data-caption="{esc(caption)}" '
+            f'aria-label="{esc(caption)} 사진 {index} 원본 보기">'
+        )
+        lines.append("                  <picture>")
+        lines.append(f'                    <source srcset="{rel}_thumb.webp" type="image/webp" />')
+        lines.append(
+            f'                    <img src="{rel}_thumb.jpg" alt="{esc(caption)} 사진 {index}" '
+            f'width="400" height="400" loading="lazy" decoding="async" />'
+        )
+        lines.append("                  </picture>")
+        lines.append("                </a>")
+    lines.append("              </div>")
+    lines.append("            </div>")
+    lines.append("          </li>")
+    return "\n".join(lines)
+
+
+def insert_entry(markup: str, spec: dict, folder_rel: str, bases: list):
+    items = parse_chrono_items(markup)
+    if not items:
+        raise ValidationError("index.html에서 타임라인 항목을 찾지 못했습니다.")
+
+    position = 0
+    for index, item in enumerate(items):
+        if item["key"] is not None and item["key"] <= spec["date_key"]:
+            position = index + 1
+
+    previous = items[position - 1] if position > 0 else None
+    if previous is None:
+        new_is_alt = True
+    else:
+        new_is_alt = not previous["is_alt"]
+
+    number = position + 1
+    block = build_item_block(spec, folder_rel, bases, new_is_alt, number)
+
+    if position == 0:
+        insert_at = items[0]["start"]
+        prefix = markup[:insert_at]
+        comment_tail = re.search(r"[ \t]*<!--[^\n]*-->\s*$", prefix)
+        if comment_tail:
+            insert_at = comment_tail.start()
+            new_markup = markup[:insert_at] + block + "\n\n" + markup[insert_at:]
+        else:
+            new_markup = markup[:insert_at] + block + "\n\n" + markup[insert_at:]
+    else:
+        insert_at = items[position - 1]["end"]
+        new_markup = markup[:insert_at] + "\n\n" + block + markup[insert_at:]
+    return new_markup
+
+
+def apply_entry(repo_root: Path, spec: dict, issue_number: int, download_fn) -> dict:
+    index_path = repo_root / "index.html"
+    if not index_path.exists():
+        raise RuntimeError("index.html not found in repository root")
+    markup = index_path.read_text(encoding="utf-8")
+
+    sequence = 1
+    while (repo_root / "album" / f"{spec['folder_date']}_{sequence:02d}").exists():
+        sequence += 1
+        if sequence > 99:
+            raise ValidationError("같은 날짜의 앨범 폴더가 너무 많습니다.")
+
+    folder_name = f"{spec['folder_date']}_{sequence:02d}"
+    folder_rel = f"album/{folder_name}"
+    folder_path = repo_root / folder_rel
+    folder_path.mkdir(parents=True, exist_ok=False)
+
+    bases = []
+    sizes = []
+    try:
+        for index, url in enumerate(spec["image_urls"], 1):
+            try:
+                raw = download_fn(url)
+            except Exception as exc:
+                raise ValidationError(f"{index}번째 사진을 내려받지 못했습니다: {exc}")
+            base = f"photo_{index:02d}"
+            try:
+                size = process_photo(raw, folder_path / base)
+            except Exception as exc:
+                raise ValidationError(f"{index}번째 사진을 이미지로 읽지 못했습니다: {exc}")
+            bases.append(base)
+            sizes.append(size)
+
+        new_markup = insert_entry(markup, spec, folder_rel, bases)
+        index_path.write_text(new_markup, encoding="utf-8", newline="\n")
+    except Exception:
+        shutil.rmtree(folder_path, ignore_errors=True)
+        raise
+
+    return {
+        "folder": folder_rel,
+        "photos": len(bases),
+        "sizes": sizes,
+        "issue": issue_number,
+    }
+
+
+# --------------------------------------------------------------------------
+# GitHub helpers
+# --------------------------------------------------------------------------
+
+
+def api_request(method: str, url: str, token: str, payload=None):
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+    elif method in ("POST", "PUT", "PATCH"):
+        data = b""
+    request = urllib.request.Request(url, data=data, method=method)
+    request.add_header("Authorization", "Bearer " + token)
+    request.add_header("Accept", "application/vnd.github+json")
+    request.add_header("X-GitHub-Api-Version", "2022-11-28")
+    request.add_header("User-Agent", "yuho-chrono-issue-bot")
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(request, timeout=60) as response:
+        raw = response.read().decode("utf-8")
+        return json.loads(raw) if raw.strip() else {}
+
+
+def comment_issue(api_base: str, number: int, token: str, body: str):
+    api_request("POST", f"{api_base}/issues/{number}/comments", token, {"body": body})
+
+
+def download_attachment(url: str, token: str) -> bytes:
+    def fetch(with_auth: bool):
+        request = urllib.request.Request(url)
+        request.add_header("User-Agent", "yuho-chrono-issue-bot")
+        if with_auth:
+            request.add_header("Authorization", "Bearer " + token)
+        with urllib.request.urlopen(request, timeout=90) as response:
+            final_url = response.geturl()
+            parsed = urllib.parse.urlparse(final_url)
+            host = (parsed.hostname or "").lower()
+            if not (
+                host in (
+                    "github.com",
+                    "user-images.githubusercontent.com",
+                    "private-user-images.githubusercontent.com",
+                    "objects.githubusercontent.com",
+                )
+                or re.fullmatch(r"github-production-user-asset-[a-z0-9]+\.s3\.amazonaws\.com", host)
+            ):
+                raise ValueError(f"unexpected redirect host: {host}")
+            data = response.read(MAX_DOWNLOAD_BYTES + 1)
+            if len(data) > MAX_DOWNLOAD_BYTES:
+                raise ValueError("image larger than 30 MB")
+            return data
+
+    try:
+        return fetch(True)
+    except Exception:
+        return fetch(False)
+
+
+def run_git(repo_root: Path, *args: str) -> str:
+    completed = subprocess.run(
+        ["git", *args],
+        cwd=str(repo_root),
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    return completed.stdout.strip()
+
+
+def commit_and_push(repo_root: Path, message: str) -> str:
+    run_git(repo_root, "config", "user.name", "github-actions[bot]")
+    run_git(repo_root, "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
+    run_git(repo_root, "add", "--", "index.html", "album")
+    status = run_git(repo_root, "status", "--porcelain")
+    if not status:
+        raise RuntimeError("no changes to commit")
+    run_git(repo_root, "commit", "-m", message)
+    run_git(repo_root, "push", "origin", "HEAD")
+    return run_git(repo_root, "rev-parse", "--short", "HEAD")
+
+
+def request_pages_build(api_base: str, token: str):
+    try:
+        api_request("POST", f"{api_base}/pages/builds", token)
+    except Exception as exc:  # build already queued / not fatal
+        print(f"pages build request skipped: {exc}")
+
+
+def build_issue_body(issue_body: str, event_name: str, event_path: str) -> str:
+    """Combine issue body with an owner's comment body for issue_comment events."""
+    if event_name != "issue_comment" or not event_path:
+        return issue_body
+    path = Path(event_path)
+    if not path.exists():
+        return issue_body
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return issue_body
+    comment_body = ((payload.get("comment") or {}).get("body") or "").strip()
+    if not comment_body:
+        return issue_body
+    return issue_body + "\n\n" + comment_body
+
+
+def main() -> int:
+    repo = os.environ["GITHUB_REPOSITORY"]
+    number = int(os.environ["ISSUE_NUMBER"])
+    token = os.environ["GITHUB_TOKEN"]
+    api_base = f"https://api.github.com/repos/{repo}"
+    owner = repo.split("/")[0]
+
+    try:
+        issue = api_request("GET", f"{api_base}/issues/{number}", token)
+    except Exception as exc:
+        print(f"cannot read issue: {exc}", file=sys.stderr)
+        return 1
+
+    if issue.get("state") != "open":
+        print(f"issue #{number} is {issue.get('state')}; skipping")
+        return 0
+    if (issue.get("user") or {}).get("login") != owner:
+        print("issue author is not the repository owner; skipping")
+        return 0
+
+    # Photos may also be attached in a comment on the issue (handy on mobile).
+    body = build_issue_body(
+        issue.get("body") or "",
+        os.environ.get("GITHUB_EVENT_NAME", ""),
+        os.environ.get("GITHUB_EVENT_PATH", ""),
+    )
+    try:
+        spec = parse_issue_body(body)
+    except ValidationError as exc:
+        comment_issue(
+            api_base,
+            number,
+            token,
+            f"⚠️ 사이트에 반영하지 못했습니다.\n\n- {exc}\n\n이슈 내용을 고치거나 사진 댓글을 달면 자동으로 다시 시도됩니다.",
+        )
+        print(f"validation error: {exc}", file=sys.stderr)
+        return 1
+
+    repo_root = Path(__file__).resolve().parents[2]
+    try:
+        result = apply_entry(repo_root, spec, number, lambda url: download_attachment(url, token))
+    except ValidationError as exc:
+        comment_issue(
+            api_base,
+            number,
+            token,
+            f"⚠️ 사이트에 반영하지 못했습니다.\n\n- {exc}\n\n이슈 내용을 고치거나 사진 댓글을 달면 자동으로 다시 시도됩니다.",
+        )
+        print(f"validation error: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        comment_issue(
+            api_base,
+            number,
+            token,
+            f"⚠️ 처리 중 오류가 발생했습니다: `{str(exc).replace('`', '')[:300]}`\n\n이슈를 수정하면 다시 시도됩니다.",
+        )
+        traceback.print_exc()
+        return 1
+
+    short_text = spec["text"][:32] + ("…" if len(spec["text"]) > 32 else "")
+    message = f"연대기 추가: {short_text} (이슈 #{number})"
+    try:
+        sha = commit_and_push(repo_root, message)
+    except Exception as exc:
+        comment_issue(
+            api_base,
+            number,
+            token,
+            f"⚠️ 변경은 만들었지만 커밋/푸시에 실패했습니다: `{str(exc).replace('`', '')[:300]}`",
+        )
+        traceback.print_exc()
+        return 1
+
+    request_pages_build(api_base, token)
+
+    try:
+        comment_issue(
+            api_base,
+            number,
+            token,
+            "\n".join(
+                [
+                    "✅ 연대기에 추가했습니다.",
+                    "",
+                    f"- 날짜: `{spec['date_display']}`",
+                    f"- 문구: {spec['text']}",
+                    f"- 사진: {result['photos']}장 → `{result['folder']}/`",
+                    f"- 커밋: `{sha}` (main)",
+                    f"- 사이트: {SITE_URL} (GitHub Pages 반영까지 보통 1~2분)",
+                ]
+            ),
+        )
+        api_request("PATCH", f"{api_base}/issues/{number}", token, {"state": "closed"})
+    except Exception:
+        traceback.print_exc()
+        return 1
+
+    print(
+        "applied:",
+        json.dumps(
+            {
+                "commit": sha,
+                "folder": result["folder"],
+                "photos": result["photos"],
+                "date": spec["date_display"],
+            },
+            ensure_ascii=False,
+        ),
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

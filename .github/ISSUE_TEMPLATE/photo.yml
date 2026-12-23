@@ -1,0 +1,55 @@
+name: 연대기 사진 추가
+description: 사진 여러 장과 문구를 넣으면 연대기에 새 항목이 자동으로 추가됩니다.
+title: "사진 추가: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        아래 항목을 채우고 **Submit new issue** 를 누르면 GitHub Actions가 사진을 가공해
+        연대기(`index.html`)에 새 항목을 추가하고 commit·push·배포까지 처리합니다. (PC/Tailscale 불필요)
+
+        - 사진은 **사진** 칸에 여러 장을 한 번에 붙여넣기(또는 드래그)하세요. 적은 순서대로 들어갑니다.
+        - 모바일에서 사진 첨부가 어려우면 **사진 칸은 비워둔 채 제출**한 뒤, 이 이슈에 댓글로 사진들을 올려도 자동으로 처리됩니다.
+        - 제출 후 보통 1~3분 안에 처리되며, 이슈에 결과 댓글이 달리고 자동으로 닫힙니다.
+        - 실패하면 이슈에 이유가 댓글로 남고, 내용을 고치거나 사진 댓글을 다시 달면 자동으로 다시 처리됩니다.
+  - type: input
+    id: date
+    attributes:
+      label: 날짜
+      description: "예: 26.12.25 / 기간이면: 26.12.06 - 07 (연대기 헤더에 그대로 표시됩니다)"
+      placeholder: "26.12.25"
+    validations:
+      required: true
+  - type: input
+    id: badge
+    attributes:
+      label: 배지 (선택)
+      description: "예: Travel, First Birthday, Birth, Pregnancy — 비워두면 배지를 붙이지 않습니다."
+      placeholder: "Travel"
+    validations:
+      required: false
+  - type: input
+    id: caption
+    attributes:
+      label: 캡션 (선택)
+      description: "사진 설명(라이트박스/alt). 비워두면 문구에서 마침표를 뺀 값을 씁니다. 날짜는 넣지 마세요."
+      placeholder: "홍천 비발디파크 여행"
+    validations:
+      required: false
+  - type: textarea
+    id: text
+    attributes:
+      label: 문구
+      description: "타임라인에 표시할 한 줄 설명 (한글/영문, 300자 이하)"
+      placeholder: "홍천 비발디파크 여행."
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: photos
+    attributes:
+      label: 사진 (선택)
+      description: "사진을 이 칸에 붙여넣기(Ctrl/Cmd+V) 하거나 드래그해서 업로드하세요. 여러 장 가능, 최대 20장. 비워두고 제출한 뒤 이슈 댓글로 사진을 올려도 됩니다."
+      placeholder: "여기에 사진을 붙여넣거나 드래그하세요 (또는 제출 후 댓글로 업로드)"
+    validations:
+      required: false

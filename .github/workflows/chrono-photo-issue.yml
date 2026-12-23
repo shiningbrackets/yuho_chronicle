@@ -1,0 +1,47 @@
+name: Chrono · 사진 이슈 자동 반영
+
+on:
+  issues:
+    types: [opened, edited, labeled]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  issues: write
+  pages: write
+
+concurrency:
+  group: chrono-photo-issue-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  add-entry:
+    # Only the repository owner's open issues are processed.
+    # For comments: only the owner's own comment on the owner's open issue.
+    if: >-
+      github.event.issue.state == 'open' &&
+      github.event.issue.user.login == github.repository_owner &&
+      (github.event_name != 'issue_comment' || github.event.comment.user.login == github.repository_owner)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Pillow
+        run: |
+          python -m pip install --quiet --disable-pip-version-check pillow
+          python -m pip install --quiet --disable-pip-version-check pillow-heif || echo "pillow-heif unavailable; HEIC uploads will be skipped"
+
+      - name: Apply issue as chrono entry
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: python .github/scripts/chrono_photo_issue.py

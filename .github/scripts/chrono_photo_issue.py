@@ -197,7 +197,7 @@ def plain_text(fragment: str) -> str:
 
 
 def parse_issue_body(body: str, allow_local_inbox: bool = False) -> dict:
-    fields = {"date": "", "badge": "", "caption": "", "text": "", "mode": ""}
+    fields = {"date": "", "badge": "", "text": "", "mode": ""}
 
     for title, value in extract_sections(body):
         key = None
@@ -207,25 +207,23 @@ def parse_issue_body(body: str, allow_local_inbox: bool = False) -> dict:
             key = "date"
         elif "배지" in title:
             key = "badge"
-        elif "캡션" in title:
-            key = "caption"
-        elif "문구" in title or "내용" in title:
+        elif "문구" in title or "내용" in title or "설명" in title:
             key = "text"
         if key and not fields[key]:
             fields[key] = clean_field(value)
 
     # Fallback for issues written manually as "날짜: ..." lines.
     for line in (body or "").splitlines():
-        match = re.match(r"^\s*(추가\s*방식|날짜|배지|캡션|문구|내용)\s*[:：]\s*(.+?)\s*$", line)
+        match = re.match(r"^\s*(추가\s*방식|날짜|배지|문구|내용|설명)\s*[:：]\s*(.+?)\s*$", line)
         if not match:
             continue
         name, value = match.groups()
         key = {
             "날짜": "date",
             "배지": "badge",
-            "캡션": "caption",
             "문구": "text",
             "내용": "text",
+            "설명": "text",
         }.get(name, "mode")
         if not fields[key]:
             fields[key] = clean_field(value)
@@ -238,25 +236,14 @@ def parse_issue_body(body: str, allow_local_inbox: bool = False) -> dict:
     if len(text) > 300:
         raise ValidationError("문구가 너무 깁니다 (300자 이하).")
 
-    caption = collapse(strip_markdown_wrappers(fields["caption"]))
-    if not caption:
-        caption = re.sub(r"[.!?。…\s]+$", "", text).strip()
-    if not caption:
-        caption = "사진"
-    if len(caption) > 120:
-        raise ValidationError("캡션이 너무 깁니다 (120자 이하).")
-    if "data-caption" in caption.lower():
-        caption = caption.replace("<", "‹").replace(">", "›")
+    # One description for everything: the caption is the text itself.
+    caption = text
 
     badge = collapse(fields["badge"])
     if len(badge) > 40:
         raise ValidationError("배지가 너무 깁니다 (40자 이하).")
 
     media_urls = extract_attachment_urls(body or "")
-    if not media_urls:
-        raise ValidationError(
-            "사진/영상이 없습니다. '사진' 칸에 업로드하거나, 이 이슈에 사진 댓글을 달아주세요."
-        )
     for url in media_urls:
         if allow_local_inbox and url.startswith("inbox/"):
             continue
@@ -706,6 +693,24 @@ def apply_entry(repo_root: Path, spec: dict, issue_number: int, download_fn) -> 
             + detail
         )
 
+    # Text-only entry: no media to process, just add the timeline line.
+    if not spec["media_urls"]:
+        if existing is not None:
+            raise ValidationError(
+                "같은 날짜·문구의 항목이 이미 있습니다. 다른 문구를 쓰거나 사진/영상을 함께 올려주세요."
+            )
+        new_markup = insert_entry(markup, spec, "", [], [])
+        index_path.write_text(new_markup, encoding="utf-8", newline="\n")
+        return {
+            "folder": "",
+            "photos": 0,
+            "videos": 0,
+            "duplicates": 0,
+            "merged": False,
+            "sizes": [],
+            "issue": issue_number,
+        }
+
     # Skip photos/videos that already exist in the target entry (perceptual hash).
     existing_fingerprints = []
     if existing_block:
@@ -1000,16 +1005,24 @@ def main() -> int:
                     f"- 날짜: `{spec['date_display']}`",
                     f"- 문구: {spec['text']}",
                     "- 사진/영상: "
-                    + ", ".join(
-                        part
-                        for part in (
-                            f"사진 {result['photos']}장" if result["photos"] else "",
-                            f"영상 {result['videos']}개" if result.get("videos") else "",
+                    + (
+                        ", ".join(
+                            part
+                            for part in (
+                                f"사진 {result['photos']}장" if result["photos"] else "",
+                                f"영상 {result['videos']}개" if result.get("videos") else "",
+                            )
+                            if part
                         )
-                        if part
-                    )
-                    + f" → `{result['folder']}/`"
-                    + (f" (이미 있던 {result['duplicates']}개 제외)" if result.get("duplicates") else ""),
+                        + f" → `{result['folder']}/`"
+                        + (
+                            f" (이미 있던 {result['duplicates']}개 제외)"
+                            if result.get("duplicates")
+                            else ""
+                        )
+                        if result["folder"]
+                        else "없음 (텍스트만)"
+                    ),
                     f"- 커밋: `{sha}` (main)",
                     f"- 사이트: {SITE_URL} (GitHub Pages 반영까지 보통 1~2분)",
                 ]

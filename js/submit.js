@@ -63,7 +63,6 @@
   var dateInput = document.getElementById("f-date");
   var textInput = document.getElementById("f-text");
   var badgeInput = document.getElementById("f-badge");
-  var captionInput = document.getElementById("f-caption");
   var modeSelect = document.getElementById("f-mode");
   var filesInput = document.getElementById("f-files");
   var tokenInput = document.getElementById("f-token");
@@ -196,11 +195,13 @@
       modeSelect && modeSelect.value === "attach"
         ? "기존 항목에 추가 (중복 방지)"
         : "새 항목으로 추가 (기본)";
-    var media = fileNames
-      .map(function (name) {
-        return "![image](inbox/" + id + "/" + name + ")";
-      })
-      .join("\n\n");
+    var media = fileNames.length
+      ? fileNames
+          .map(function (name) {
+            return "![image](inbox/" + id + "/" + name + ")";
+          })
+          .join("\n\n")
+      : "_No response_";
     return (
       "### 추가 방식\n\n" +
       mode +
@@ -208,9 +209,7 @@
       dateInput.value.trim() +
       "\n\n### 배지 (선택)\n\n" +
       (badgeInput.value.trim() || "_No response_") +
-      "\n\n### 캡션 (선택)\n\n" +
-      (captionInput.value.trim() || "_No response_") +
-      "\n\n### 문구\n\n" +
+      "\n\n### 문구 (desc)\n\n" +
       textInput.value.trim() +
       "\n\n### 사진 / 짧은 영상 (선택)\n\n" +
       media +
@@ -234,10 +233,6 @@
     if (!textValue) {
       setStatus("문구를 적어주세요.", "error");
       textInput.focus();
-      return;
-    }
-    if (!files.length) {
-      setStatus("사진이나 영상을 선택해주세요.", "error");
       return;
     }
     if (files.length > MAX_FILES) {

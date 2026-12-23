@@ -210,6 +210,31 @@
   pointer-events: none;
 }
 
+.chrono__gallery .chrono__photo.chrono__video {
+  cursor: pointer;
+}
+
+.chrono__video-badge {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.chrono__video-badge::after {
+  content: "▶";
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding-left: 3px;
+  border-radius: 50%;
+  background: rgba(20, 18, 16, 0.5);
+  color: #fff;
+  font-size: 12px;
+}
+
 .chrono__video {
   display: block;
   width: 100%;

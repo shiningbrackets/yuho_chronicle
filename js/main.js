@@ -543,6 +543,7 @@
   var lightboxCaption = lightbox && lightbox.querySelector("[data-lightbox-caption]");
   var lightboxCounter = lightbox && lightbox.querySelector("[data-lightbox-counter]");
   var lightboxDialog = lightbox && lightbox.querySelector(".lightbox__dialog");
+  var lightboxVideo = lightbox && lightbox.querySelector("[data-lightbox-video]");
   var activePicture = lightboxImg ? lightboxImg.closest("picture") : null;
   var currentIndex = 0;
   var lastFocused = null;
@@ -568,8 +569,10 @@
     var thumb = item.querySelector("img");
     return {
       index: normalized,
+      type: item.getAttribute("data-type") || "image",
       src: item.getAttribute("data-src") || (thumb ? thumb.getAttribute("src") : ""),
       webp: item.getAttribute("data-webp") || "",
+      poster: item.getAttribute("data-poster") || "",
       alt: (thumb && thumb.getAttribute("alt")) || "",
       caption: item.getAttribute("data-caption") || ""
     };
@@ -608,7 +611,7 @@
 
   function preloadLightboxIndex(index) {
     var entry = getGalleryEntry(index);
-    if (!entry) {
+    if (!entry || entry.type === "video") {
       return;
     }
     var url = entry.webp || entry.src;
@@ -743,19 +746,57 @@
     window.setTimeout(complete, LIGHTBOX_SLIDE_MS + 90);
   }
 
+  function pauseLightboxVideo() {
+    if (!lightboxVideo) {
+      return;
+    }
+    lightboxVideo.pause();
+    lightboxVideo.removeAttribute("src");
+    lightboxVideo.hidden = true;
+  }
+
+  function showLightboxEntry(entry) {
+    if (!entry) {
+      return;
+    }
+    var isVideo = entry.type === "video";
+    if (lightboxVideo) {
+      if (isVideo) {
+        activePicture.hidden = true;
+        lightboxVideo.hidden = false;
+        lightboxVideo.poster = entry.poster || "";
+        if (lightboxVideo.getAttribute("src") !== entry.src) {
+          lightboxVideo.src = entry.src;
+        }
+        var playPromise = lightboxVideo.play();
+        if (playPromise && playPromise.catch) {
+          playPromise.catch(function () {});
+        }
+      } else {
+        pauseLightboxVideo();
+        activePicture.hidden = false;
+        fillLightboxPicture(activePicture, entry);
+      }
+    } else {
+      fillLightboxPicture(activePicture, entry);
+    }
+    refreshLightboxMeta(entry);
+  }
+
   function navigateLightbox(step) {
     if (!lightbox || !activePicture || galleryItems.length < 2 || lightboxBusy) {
       return;
     }
     var direction = step > 0 ? "next" : "prev";
     var entry = getGalleryEntry(currentIndex + step);
+    var currentEntry = getGalleryEntry(currentIndex);
     if (!entry) {
       return;
     }
-    if (reduceMotionQuery && reduceMotionQuery.matches) {
+    var involvesVideo = entry.type === "video" || (currentEntry && currentEntry.type === "video");
+    if (involvesVideo || (reduceMotionQuery && reduceMotionQuery.matches)) {
       currentIndex = entry.index;
-      fillLightboxPicture(activePicture, entry);
-      refreshLightboxMeta(entry);
+      showLightboxEntry(entry);
       preloadLightboxNeighbors();
       return;
     }
@@ -787,8 +828,7 @@
     }
     cancelLightboxTransitions();
     currentIndex = entry.index;
-    fillLightboxPicture(activePicture, entry);
-    refreshLightboxMeta(entry);
+    showLightboxEntry(entry);
   }
 
   function openLightbox(index) {
@@ -809,6 +849,10 @@
       return;
     }
     cancelLightboxTransitions();
+    pauseLightboxVideo();
+    if (activePicture) {
+      activePicture.hidden = false;
+    }
     lightbox.hidden = true;
     document.body.style.overflow = "";
     document.removeEventListener("keydown", onLightboxKeydown);
@@ -821,10 +865,10 @@
     if (event.key === "Escape") {
       event.preventDefault();
       closeLightbox();
-    } else if (event.key === "ArrowRight") {
+    } else if (event.key === "ArrowRight" && document.activeElement !== lightboxVideo) {
       event.preventDefault();
       navigateLightbox(1);
-    } else if (event.key === "ArrowLeft") {
+    } else if (event.key === "ArrowLeft" && document.activeElement !== lightboxVideo) {
       event.preventDefault();
       navigateLightbox(-1);
     } else if (event.key === "Tab") {
@@ -969,6 +1013,9 @@
     }
 
     lightboxImage.addEventListener("pointerdown", function (event) {
+      if (lightboxVideo && !lightboxVideo.hidden) {
+        return;
+      }
       if (lightboxBusy || galleryItems.length < 2) {
         return;
       }

@@ -1914,6 +1914,23 @@ p {
   visibility: visible;
 }
 
+.lightbox__image picture[hidden] {
+  display: none;
+}
+
+.lightbox__video {
+  grid-area: 1 / 1;
+  max-height: 78dvh;
+  max-width: 100%;
+  border-radius: 16px;
+  background: #000;
+  box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.7);
+}
+
+.lightbox__video[hidden] {
+  display: none;
+}
+
 .lightbox__image img {
   max-height: 78dvh;
   width: auto;

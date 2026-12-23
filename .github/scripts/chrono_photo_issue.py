@@ -355,7 +355,20 @@ def process_video(raw: bytes, dest_stem: Path) -> dict:
         check=True,
     )
     src_path.unlink(missing_ok=True)
-    return {"src": out_path.name, "poster": poster_path.name if poster_path.exists() else ""}
+
+    thumb_name = ""
+    if poster_path.exists():
+        with Image.open(poster_path) as poster:
+            square = ImageOps.fit(poster.convert("RGB"), (THUMB_SIZE, THUMB_SIZE), Image.LANCZOS)
+        square.save(str(dest_stem) + "_thumb.jpg", quality=82)
+        square.save(str(dest_stem) + "_thumb.webp", quality=82)
+        thumb_name = dest_stem.name + "_thumb"
+
+    return {
+        "src": out_path.name,
+        "poster": poster_path.name if poster_path.exists() else "",
+        "thumb": thumb_name,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -388,9 +401,14 @@ def parse_chrono_items(markup: str):
 def build_media_lines(spec: dict, folder_rel: str, bases: list, videos: list) -> list:
     caption = spec["caption"]
     lines = []
-    if bases:
+    if bases or videos:
+        label = []
+        if bases:
+            label.append(f"사진 {len(bases)}장")
+        if videos:
+            label.append(f"영상 {len(videos)}개")
         lines.append(
-            f'              <div class="chrono__gallery" role="group" aria-label="{esc(caption)} 사진 {len(bases)}장">'
+            f'              <div class="chrono__gallery" role="group" aria-label="{esc(caption)} {"·".join(label)}">'
         )
         for index, base in enumerate(bases, 1):
             rel = f"./{folder_rel}/{base}"
@@ -407,16 +425,27 @@ def build_media_lines(spec: dict, folder_rel: str, bases: list, videos: list) ->
             )
             lines.append("                  </picture>")
             lines.append("                </a>")
+        for index, video in enumerate(videos, 1):
+            rel = f"./{folder_rel}/{video['src']}"
+            thumb = video.get("thumb") or video.get("poster") or ""
+            if not thumb:
+                continue
+            poster = f' data-poster="./{folder_rel}/{video["poster"]}"' if video.get("poster") else ""
+            lines.append(
+                f'                <a class="chrono__photo chrono__video" href="{rel}" data-src="{rel}" '
+                f'data-type="video"{poster} data-caption="{esc(caption)}" '
+                f'aria-label="{esc(caption)} 영상 {index} 재생">'
+            )
+            lines.append("                  <picture>")
+            lines.append(f'                    <source srcset="./{folder_rel}/{thumb}.webp" type="image/webp" />')
+            lines.append(
+                f'                    <img src="./{folder_rel}/{thumb}.jpg" alt="{esc(caption)} 영상 {index}" '
+                f'width="400" height="400" loading="lazy" decoding="async" />'
+            )
+            lines.append("                  </picture>")
+            lines.append('                  <span class="chrono__video-badge" aria-hidden="true"></span>')
+            lines.append("                </a>")
         lines.append("              </div>")
-    for index, video in enumerate(videos, 1):
-        rel = f"./{folder_rel}/{video['src']}"
-        poster = f' poster="./{folder_rel}/{video["poster"]}"' if video.get("poster") else ""
-        lines.append(
-            f'              <video class="chrono__video" controls playsinline preload="metadata"{poster} '
-            f'aria-label="{esc(caption)} 영상 {index}">'
-        )
-        lines.append(f'                <source src="{rel}" type="video/mp4" />')
-        lines.append("              </video>")
     return lines
 
 

@@ -671,17 +671,21 @@
             </div>
             <div class="chrono__body">
               <p class="chrono__text">문화센터 판다유호.</p>
-              <div class="chrono__gallery" role="group" aria-label="문화센터 판다유호. 사진 1장">
+              <div class="chrono__gallery" role="group" aria-label="문화센터 판다유호. 사진 1장·영상 1개">
                 <a class="chrono__photo" href="./album/261210_01/photo_01.jpg" data-src="./album/261210_01/photo_01.jpg" data-webp="./album/261210_01/photo_01.webp" data-caption="문화센터 판다유호." aria-label="문화센터 판다유호. 사진 1 원본 보기">
                   <picture>
                     <source srcset="./album/261210_01/photo_01_thumb.webp" type="image/webp" />
                     <img src="./album/261210_01/photo_01_thumb.jpg" alt="문화센터 판다유호. 사진 1" width="400" height="400" loading="lazy" decoding="async" />
                   </picture>
                 </a>
+                <a class="chrono__photo chrono__video" href="./album/261210_02/video_01.mp4" data-src="./album/261210_02/video_01.mp4" data-type="video" data-poster="./album/261210_02/video_01_poster.jpg" data-caption="문화센터 판다유호." aria-label="문화센터 판다유호. 영상 1 재생">
+                  <picture>
+                    <source srcset="./album/261210_02/video_01_thumb.webp" type="image/webp" />
+                    <img src="./album/261210_02/video_01_thumb.jpg" alt="문화센터 판다유호. 영상 1" width="400" height="400" loading="lazy" decoding="async" />
+                  </picture>
+                  <span class="chrono__video-badge" aria-hidden="true"></span>
+                </a>
               </div>
-              <video class="chrono__video" controls playsinline preload="metadata" poster="./album/261210_02/video_01_poster.jpg" aria-label="문화센터 판다유호 영상 1">
-                <source src="./album/261210_02/video_01.mp4" type="video/mp4" />
-              </video>
             </div>
           </li>
 
@@ -775,6 +779,7 @@
               <source data-webp-src type="image/webp" />
               <img data-lightbox-img alt="" />
             </picture>
+            <video class="lightbox__video" data-lightbox-video controls playsinline preload="metadata" hidden></video>
           </div>
           <figcaption class="lightbox__caption" data-lightbox-caption></figcaption>
         </figure>

@@ -206,7 +206,7 @@ def plain_text(fragment: str) -> str:
 
 
 def parse_issue_body(body: str, allow_local_inbox: bool = False) -> dict:
-    fields = {"date": "", "badge": "", "text": "", "mode": ""}
+    fields = {"date": "", "badge": "", "badge_custom": "", "text": "", "mode": ""}
 
     for title, value in extract_sections(body):
         key = None
@@ -214,6 +214,8 @@ def parse_issue_body(body: str, allow_local_inbox: bool = False) -> dict:
             key = "mode"
         elif "날짜" in title:
             key = "date"
+        elif "기타 배지" in title:
+            key = "badge_custom"
         elif "배지" in title:
             key = "badge"
         elif "문구" in title or "내용" in title or "설명" in title:
@@ -223,17 +225,18 @@ def parse_issue_body(body: str, allow_local_inbox: bool = False) -> dict:
 
     # Fallback for issues written manually as "날짜: ..." lines.
     for line in (body or "").splitlines():
-        match = re.match(r"^\s*(추가\s*방식|날짜|배지|문구|내용|설명)\s*[:：]\s*(.+?)\s*$", line)
+        match = re.match(r"^\s*(추가\s*방식|날짜|기타\s*배지|배지|문구|내용|설명)\s*[:：]\s*(.+?)\s*$", line)
         if not match:
             continue
         name, value = match.groups()
         key = {
             "날짜": "date",
+            "기타배지": "badge_custom",
             "배지": "badge",
             "문구": "text",
             "내용": "text",
             "설명": "text",
-        }.get(name, "mode")
+        }.get(re.sub(r"\s+", "", name), "mode")
         if not fields[key]:
             fields[key] = clean_field(value)
 
@@ -249,6 +252,15 @@ def parse_issue_body(body: str, allow_local_inbox: bool = False) -> dict:
     caption = text
 
     badge = collapse(fields["badge"])
+    if badge in ("없음", "기타 (직접 입력)", "기타"):
+        badge = ""
+    if not badge and fields["badge_custom"]:
+        # Custom badge entered through the "기타 배지" field.
+        badge = collapse(fields["badge_custom"])
+    elif "기타" in collapse(fields["badge"]):
+        badge = collapse(fields["badge_custom"])
+    if badge in ("없음", "_No response_"):
+        badge = ""
     if len(badge) > 40:
         raise ValidationError("배지가 너무 깁니다 (40자 이하).")
 

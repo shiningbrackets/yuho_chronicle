@@ -65,6 +65,7 @@
   var existingSelect = document.getElementById("f-existing");
   var textInput = document.getElementById("f-text");
   var badgeInput = document.getElementById("f-badge");
+  var badgeCustomInput = document.getElementById("f-badge-custom");
   var filesInput = document.getElementById("f-files");
   var tokenInput = document.getElementById("f-token");
   var submitButton = document.getElementById("submitButton");
@@ -302,6 +303,16 @@
       .catch(function () {});
   }
 
+  function badgeValue() {
+    if (!badgeInput) {
+      return "";
+    }
+    if (badgeInput.value === "__custom") {
+      return badgeCustomInput ? badgeCustomInput.value.trim() : "";
+    }
+    return badgeInput.value.trim();
+  }
+
   function buildMeta(id, fileNames) {
     // Picking an existing record means "attach"; otherwise it is a new entry.
     var mode =
@@ -321,7 +332,7 @@
       "\n\n### 날짜\n\n" +
       buildDateString() +
       "\n\n### 배지 (선택)\n\n" +
-      (badgeInput.value.trim() || "_No response_") +
+      (badgeValue() || "_No response_") +
       "\n\n### 문구 (desc)\n\n" +
       textInput.value.trim() +
       "\n\n### 사진 / 짧은 영상 (선택)\n\n" +
@@ -401,6 +412,7 @@
       form.reset();
       tokenInput.value = token;
       updateExistingOptions();
+      updateBadgeCustom(false);
     } catch (error) {
       setStatus(error.message || "전송에 실패했습니다.", "error");
     } finally {
@@ -411,6 +423,27 @@
   dateInput.addEventListener("change", updateExistingOptions);
   if (dateEndInput) {
     dateEndInput.addEventListener("change", updateExistingOptions);
+  }
+
+  function updateBadgeCustom(focus) {
+    if (!badgeInput || !badgeCustomInput) {
+      return;
+    }
+    var custom = badgeInput.value === "__custom";
+    badgeCustomInput.hidden = !custom;
+    if (custom) {
+      if (focus) {
+        badgeCustomInput.focus();
+      }
+    } else {
+      badgeCustomInput.value = "";
+    }
+  }
+
+  if (badgeInput) {
+    badgeInput.addEventListener("change", function () {
+      updateBadgeCustom(true);
+    });
   }
 
   if (existingSelect) {

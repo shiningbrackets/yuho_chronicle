@@ -75,7 +75,15 @@
 
           <div class="field">
             <label for="f-badge">배지 <span class="field__optional">(선택)</span></label>
-            <input id="f-badge" name="badge" type="text" autocomplete="off" placeholder="예: Travel" />
+            <select id="f-badge" name="badge">
+              <option value="">배지 없음</option>
+              <option value="Pregnancy">Pregnancy</option>
+              <option value="Birth">Birth</option>
+              <option value="First Birthday">First Birthday</option>
+              <option value="Travel">Travel</option>
+              <option value="__custom">직접 입력…</option>
+            </select>
+            <input id="f-badge-custom" name="badgeCustom" type="text" autocomplete="off" placeholder="배지 이름" hidden aria-label="직접 입력할 배지 이름" />
           </div>
 
           <div class="field">
